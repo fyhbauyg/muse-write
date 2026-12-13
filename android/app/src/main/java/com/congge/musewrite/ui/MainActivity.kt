@@ -47,8 +47,9 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
         cfg = MwConfigStore.load(this)
         setContentView(buildUi())
-        autoAskShizukuOnce()
-        maybeCheckUpdate()
+        // 首帧之后再干这些：任何网络/绑服务都不许挡住开屏
+        window.decorView.postDelayed({ runCatching { autoAskShizukuOnce() } }, 800)
+        window.decorView.postDelayed({ runCatching { maybeCheckUpdate() } }, 1500)
         askNotificationPermission()
         // 单文件安装即可用：有 WRITE_SECURE_SETTINGS 时自己打开无障碍；没有就保持「去开启」手动路径
         runCatching {

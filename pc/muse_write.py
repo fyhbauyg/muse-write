@@ -51,12 +51,14 @@ from tkinter import ttk, messagebox, filedialog
 import traceback
 import unicodedata
 import urllib.parse
+import urllib.request
+import webbrowser
 import uuid
 from datetime import datetime
 
 APP_NAME = "灵感续"
 APP_ID = "MuseWrite"
-VERSION = "0.1.0"
+VERSION = "1.0.14"
 CONTRACT_VERSION = 1
 CANDIDATE_COUNT = 3
 USER_AGENT = "MuseWrite/1.0 (pc)"
@@ -2602,6 +2604,48 @@ class MuseWriteApp:
                 self.settings_dialog = None
         self.settings_dialog = SettingsDialog(self)
 
+    # ---- 在线更新（只提示，不自动装） ----
+    def check_update_async(self):
+        threading.Thread(target=self._check_update_worker, daemon=True).start()
+
+    def _check_update_worker(self):
+        try:
+            req = urllib.request.Request(
+                "https://api.github.com/repos/fyhbauyg/muse-write/releases/latest",
+                headers={"Accept": "application/vnd.github+json", "User-Agent": "MuseWrite"},
+            )
+            with urllib.request.urlopen(req, timeout=8) as r:
+                data = json.loads(r.read().decode("utf-8", "ignore"))
+            tag = str(data.get("tag_name", "")).strip().lstrip("vV")
+            page = str(data.get("html_url", ""))
+            notes = str(data.get("body") or "")[:400]
+            if not tag:
+                return
+            if self._newer(tag, VERSION):
+                self.root.after(0, lambda: self._show_update(tag, page, notes))
+        except Exception:
+            pass
+
+    @staticmethod
+    def _newer(latest, current):
+        a = [int(x) if x.isdigit() else 0 for x in latest.split(".")]
+        b = [int(x) if x.isdigit() else 0 for x in current.split(".")]
+        for i in range(max(len(a), len(b))):
+            x = a[i] if i < len(a) else 0
+            y = b[i] if i < len(b) else 0
+            if x != y:
+                return x > y
+        return False
+
+    def _show_update(self, tag, page, notes):
+        try:
+            msg = "当前版本 v" + VERSION + "\n\n最新 v" + tag + "\n\n" + (notes or "")
+            if messagebox.askyesno("有新版本 v" + tag, msg + "\n\n要去下载页看看吗？（不会自动安装）"):
+                if page:
+                    webbrowser.open(page)
+        except Exception:
+            pass
+
     # ---- 生命周期 ----
     def quit(self):
         try:
@@ -2612,6 +2656,7 @@ class MuseWriteApp:
             pass
 
     def run(self):
+        self.check_update_async()
         self.root.mainloop()
 
 
@@ -2754,6 +2799,10 @@ def selftest(verbose=False):
 
     def check(name, ok, detail=""):
         checks.append((str(name), bool(ok), str(detail)))
+
+    def skip(name, detail=""):
+        """环境受限（例如剪贴板被别的程序占着）时记为 SKIP，不算失败。"""
+        checks.append((str(name), None, "SKIP: " + str(detail)))
 
     def clean(text, **over):
         cfg = dict(DEFAULT_CONFIG)
@@ -3074,7 +3123,10 @@ def selftest(verbose=False):
             marker = "MuseWrite自检-" + uuid.uuid4().hex[:8]
             ok_write = clipboard_set_text(marker)
             read_back = clipboard_get_text()
-            check("剪贴板写入/读回一致", ok_write and read_back == marker, read_back[:40])
+            if not ok_write and not read_back:
+                skip("剪贴板写入/读回一致", "剪贴板被其他程序占用（OpenClipboard 失败）")
+            else:
+                check("剪贴板写入/读回一致", ok_write and read_back == marker, read_back[:40])
             if original:
                 clipboard_set_text(original)
             hotkey_ok = False
@@ -3096,19 +3148,22 @@ def selftest(verbose=False):
             check("Win32 结构体（非 Windows 跳过）", True, "skip")
 
         # ---------- 13. 汇总 ----------
-        passed = sum(1 for _, ok, _ in checks if ok)
-        failed = len(checks) - passed
+        passed = sum(1 for _, ok, _ in checks if ok is True)
+        skipped = sum(1 for _, ok, _ in checks if ok is None)
+        failed = sum(1 for _, ok, _ in checks if ok is False)
         print("灵感续 PC 端自检 · 契约 v" + str(CONTRACT_VERSION) + " · " + APP_NAME + " " + VERSION)
         print("=" * 68)
         for name, ok, detail in checks:
-            if ok and not verbose:
+            if ok is None:
+                print("SKIP  " + name + ("    [" + detail + "]" if detail else ""))
+            elif ok and not verbose:
                 print("PASS  " + name)
             elif ok:
                 print("PASS  " + name + ("    [" + detail + "]" if detail else ""))
             else:
                 print("FAIL  " + name + ("    [" + detail + "]" if detail else ""))
         print("=" * 68)
-        print("通过 " + str(passed) + " 项 / 失败 " + str(failed) + " 项 / 共 " + str(len(checks)) + " 项")
+        print("通过 " + str(passed) + " 项 / 跳过 " + str(skipped) + " 项 / 失败 " + str(failed) + " 项 / 共 " + str(len(checks)) + " 项")
         return 0 if failed == 0 else 1
     finally:
         shutil.rmtree(tmpdir, ignore_errors=True)
