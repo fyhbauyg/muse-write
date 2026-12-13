@@ -15,7 +15,12 @@ import java.util.concurrent.TimeUnit
 class UserService : Service() {
 
     private val binder = object : IRemoteService.Stub() {
-        override fun exec(command: String, timeoutMs: Long): String = runCommand(command, timeoutMs)
+        override fun exec(command: String, timeoutMs: Long): String {
+            // 只接受 root/shell（Shizuku 自己）发来的调用，别让别的应用借道提权。
+            val uid = android.os.Binder.getCallingUid()
+            if (uid != 0 && uid != 2000) return "denied: caller uid=" + uid
+            return runCommand(command, timeoutMs)
+        }
 
         override fun destroy() {
             stopSelf()

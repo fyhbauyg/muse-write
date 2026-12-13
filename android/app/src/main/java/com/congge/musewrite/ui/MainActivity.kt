@@ -117,12 +117,7 @@ class MainActivity : Activity() {
             }
         })
         actions2.addView(UiKit.spacer(this, 8f))
-        actions2.addView(UiKit.button(this, "小米自启动", false) { openMiuiAutostart() })
-        actions2.addView(UiKit.button(this, "修复无障碍", false) {
-            val ok = com.congge.musewrite.core.PermsHelper.ensureAccessibility(this)
-            toast(if (ok) "无障碍已打开" else "改不动，去系统设置里手动开")
-            refresh()
-        })
+        actions2.addView(UiKit.button(this, "日志", false) { showLogs() })
         actions2.addView(UiKit.button(this, "设置", false) {
             startActivity(Intent(this, SettingsActivity::class.java))
         })
@@ -238,6 +233,29 @@ class MainActivity : Activity() {
             val intent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:" + Uri.encode("*#*#784784#*#*")))
             startActivity(intent)
         }.onFailure { toast("拨号盘打不开，请手动输入 *#*#784784#*#*") }
+    }
+
+    /** 日志：先预览最近内容，再决定要不要导出到「下载」目录。 */
+    private fun showLogs() {
+        val text = com.congge.musewrite.core.LogViewer.readTail(this)
+        val tv = android.widget.TextView(this).apply {
+            this.text = text
+            textSize = 11f
+            setTextIsSelectable(true)
+            setPadding(24, 16, 24, 16)
+        }
+        val sv = android.widget.ScrollView(this).apply { addView(tv) }
+        android.app.AlertDialog.Builder(this)
+            .setTitle("日志（最近 " + text.lineSequence().count() + " 行）")
+            .setView(sv)
+            .setPositiveButton("导出") { _, _ ->
+                scope.launch {
+                    val where = withContext(Dispatchers.IO) { com.congge.musewrite.core.LogViewer.exportToDownloads(this@MainActivity) }
+                    toast(if (where == null) "导出失败" else "已导出到 $where")
+                }
+            }
+            .setNegativeButton("关闭", null)
+            .show()
     }
 
     /** 小米/红米：自启动开关没开，开机广播会被拦，这里直接跳到对应设置页。 */

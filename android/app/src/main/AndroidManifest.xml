@@ -91,7 +91,8 @@
         <!-- 一级特权通道的 UserService（在 Shizuku/Sui 进程里以 shell/root 身份运行） -->
         <service
             android:name=".priv.UserService"
-            android:exported="false" />
+            android:exported="false"
+            android:process=":user_service" />
 
         <!-- CONTRACT §6.2：ShizukuProvider 自动初始化 Sui/Shizuku 后端 -->
         <provider

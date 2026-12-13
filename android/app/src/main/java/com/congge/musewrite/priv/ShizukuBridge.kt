@@ -22,7 +22,7 @@ class ShizukuBridge(private val ctx: Context) : PrivilegedBridge {
 
     companion object {
         const val REQ_SHIZUKU = 4242
-        private const val BIND_TIMEOUT_MS = 3000L
+        private const val BIND_TIMEOUT_MS = 10_000L
     }
 
     @Volatile
@@ -59,6 +59,13 @@ class ShizukuBridge(private val ctx: Context) : PrivilegedBridge {
     fun bindAndWait(timeoutMs: Long = BIND_TIMEOUT_MS): Boolean {
         if (remote != null) return true
         if (!serviceRunning() || !permissionGranted()) return false
+        // 用户服务首次拉起要 fork 进程，慢一点正常；失败重试一次。
+        if (bindOnce(timeoutMs)) return true
+        runCatching { Thread.sleep(400) }
+        return bindOnce(timeoutMs)
+    }
+
+    private fun bindOnce(timeoutMs: Long): Boolean {
         val latch = CountDownLatch(1)
         val conn = object : ServiceConnection {
             override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
