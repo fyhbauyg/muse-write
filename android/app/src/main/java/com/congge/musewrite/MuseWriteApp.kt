@@ -20,21 +20,26 @@ class MuseWriteApp : Application() {
         runCatching { autoFixEndpoint() }
     }
 
-    /** 装到手机上默认还是 127.0.0.1，电脑端根本不在本机——自动扫网段换掉，省得用户手填。 */
+    /**
+     * 换网段后旧地址（192.168.x.y / 127.0.0.1）都会失效。
+     * 启动时先验一次当前地址，不通就扫本机网段自动换掉，省得用户手填。
+     */
     private fun autoFixEndpoint() {
         val cfg = MwConfigStore.load(this)
-        val host = runCatching { java.net.URI(cfg.str("endpoint")).host }.getOrNull().orEmpty()
-        val isLocal = host.isBlank() || host == "127.0.0.1" || host.equals("localhost", true)
-        if (!isLocal) return
         Thread {
             runCatching {
                 val log = MwLog(this, cfg)
-                val found = EndpointProbe.probe(this, MwConfigStore.apiKey(cfg), log)
-                if (found != null) {
-                    cfg.put("endpoint", found.base + "/v1/chat/completions")
-                    MwConfigStore.save(this, cfg)
-                    log.i("app", "已自动改用 " + found.base)
-                }
+                val key = MwConfigStore.apiKey(cfg)
+                val current = runCatching { java.net.URI(cfg.str("endpoint")) }.getOrNull() ?: return@runCatching
+                val scheme = current.scheme ?: "http"
+                val base0 = scheme + "://" + current.host + ":" + (if (current.port > 0) current.port else 80)
+                val ok = EndpointProbe.tryModels(base0, key, log)?.isNotEmpty() == true
+                log.i("app", "当前地址 " + base0 + " 可用=" + ok)
+                if (ok) return@runCatching
+                val found = EndpointProbe.probe(this, key, log) ?: return@runCatching
+                cfg.put("endpoint", found.base + "/v1/chat/completions")
+                MwConfigStore.save(this, cfg)
+                log.i("app", "已自动改用 " + found.base + " models=" + found.models.joinToString(","))
             }
         }.apply { isDaemon = true }.start()
     }

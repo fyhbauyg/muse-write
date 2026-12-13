@@ -33,6 +33,11 @@ import kotlinx.coroutines.withContext
 /** 首页：权限状态 + 一键启动悬浮球 + 去授权。全中文图形化（不变量 I5）。 */
 class MainActivity : Activity() {
 
+    companion object {
+        @Volatile
+        private var askedShizuku = false
+    }
+
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private lateinit var cfg: MwConfig
     private lateinit var statusBox: LinearLayout
@@ -42,6 +47,7 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
         cfg = MwConfigStore.load(this)
         setContentView(buildUi())
+        autoAskShizukuOnce()
         askNotificationPermission()
         // 单文件安装即可用：有 WRITE_SECURE_SETTINGS 时自己打开无障碍；没有就保持「去开启」手动路径
         runCatching {
@@ -197,6 +203,18 @@ class MainActivity : Activity() {
             text.text = label + " · " + status.detail
             text.setTextColor(if (status.channel == Channel.NONE) UiKit.WARN else UiKit.ACCENT)
         }
+    }
+
+    /** 重装后 uid 变了，Sui 里那条授权就失效了；这里主动发一次请求，弹框点允许即可。 */
+    private fun autoAskShizukuOnce() {
+        if (askedShizuku) return
+        askedShizuku = true
+        val bm = BridgeManager.get(this)
+        if (!bm.shizukuServiceRunning()) return
+        if (bm.shizukuGranted()) return
+        if (!bm.shizukuCanRequest()) return
+        val ok = bm.requestShizukuPermission()
+        if (ok) toast("已请求 Sui/Shizuku 授权，请在弹框里点「允许」")
     }
 
     private fun grantPrivilege() {
