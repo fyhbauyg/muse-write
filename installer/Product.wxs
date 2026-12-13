@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package Name="灵感续 MuseWrite"
+           Manufacturer="MuseWrite"
+           Version="1.0.1"
+           UpgradeCode="8f3c2a41-6b7d-4e59-9a10-2c5e7b9d4a63"
+           Scope="perMachine"
+           Language="2052"
+           Codepage="65001"
+           Compressed="yes"
+           ProductCode="3e7a5c91-84b2-4d6f-a1c7-6f2b9d0e4c38">
+
+    <SummaryInformation Description="灵感续 MuseWrite 三句候选续写工具" />
+
+    <MajorUpgrade DowngradeErrorMessage="已安装更高版本的灵感续，请先卸载。" />
+    <MediaTemplate EmbedCab="yes" />
+
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="INSTALLFOLDER" Name="MuseWrite" />
+    </StandardDirectory>
+    <StandardDirectory Id="ProgramMenuFolder">
+      <Directory Id="AppShortcutFolder" Name="灵感续" />
+    </StandardDirectory>
+    <StandardDirectory Id="DesktopFolder" />
+
+    <Feature Id="Main" Title="灵感续" Level="1">
+      <ComponentGroupRef Id="AppFiles" />
+    </Feature>
+  </Package>
+
+  <Fragment>
+    <ComponentGroup Id="AppFiles" Directory="INSTALLFOLDER">
+      <Component Id="MainExe" Guid="b1d94f7a-2c58-4d3e-8f61-7a03c9b2e5d8">
+        <File Id="MuseWriteExe" Source="..\pc\dist\MuseWrite.exe" KeyPath="yes">
+          <Shortcut Id="StartMenuShortcut"
+                    Directory="AppShortcutFolder"
+                    Name="灵感续"
+                    WorkingDirectory="INSTALLFOLDER"
+                    Description="手机/电脑双端三句候选续写工具" />
+          <Shortcut Id="DesktopShortcut"
+                    Directory="DesktopFolder"
+                    Name="灵感续"
+                    WorkingDirectory="INSTALLFOLDER"
+                    Description="手机/电脑双端三句候选续写工具" />
+        </File>
+      </Component>
+    </ComponentGroup>
+  </Fragment>
+</Wix>

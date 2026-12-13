@@ -31,3 +31,7 @@ node_modules/
 *.apk
 ai_relay.config.json
 config.json
+*.msi
+installer/*.msi
+installer/*-setup.exe
+installer/*.log

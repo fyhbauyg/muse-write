@@ -1,0 +1,10 @@
+$ErrorActionPreference = "Stop"
+$msi = "C:\Users\congge\Documents\dsh\muse-write\installer\MuseWrite-1.0.1.msi"
+$log = "C:\Users\congge\Documents\dsh\muse-write\installer\inst.log"
+$p = Start-Process msiexec -ArgumentList '/i', ('"' + $msi + '"'), '/qn', '/norestart', '/l*v', ('"' + $log + '"') -Wait -PassThru
+"msi_exit=" + $p.ExitCode
+"exe_present=" + (Test-Path "C:\Program Files\MuseWrite\MuseWrite.exe")
+"startmenu=" + (Test-Path "C:\ProgramData\Microsoft\Windows\Start Menu\Programs\灵感续\灵感续.lnk")
+"desktop=" + (Test-Path ([Environment]::GetFolderPath('CommonDesktopDirectory') + "\灵感续.lnk"))
+$arp = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*' -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -like '*灵感续*' }
+"arp=" + ($(if ($arp) { $arp.DisplayName + " / " + $arp.DisplayVersion } else { "none" }))
