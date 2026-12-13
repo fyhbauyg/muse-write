@@ -146,6 +146,14 @@ class SettingsActivity : Activity() {
                 startActivityForResult(intent, REQ_STYLE)
             }.onFailure { toast("打不开文件选择器：" + (it.message ?: "")) }
         })
+        autoStyle.addView(UiKit.spacer(this, 8f))
+        autoStyle.addView(UiKit.button(this, "恢复默认风格", false) {
+            cfg = MwConfigStore.load(this)
+            cfg.put("style_preset", "default")
+            MwConfigStore.save(this, cfg)
+            bindValues()
+            toast("风格已恢复为「默认」")
+        })
         root.addView(autoStyle)
         root.addView(UiKit.label(this, "选一篇你自己写的小说/片段：支持 txt / md / .docx（Word 另存为 docx 即可；老的 .doc 请先另存）。", 12f, UiKit.SUB))
         editField(root, "system_extra", "个人偏好 system_extra（≤200 字，中文）", "例如：句子再冷一点", false)
@@ -637,14 +645,18 @@ class SettingsActivity : Activity() {
                     return
                 }
                 AlertDialog.Builder(this)
-                    .setTitle("推荐风格：" + pick.label)
-                    .setMessage(pick.reason + "\n\n预设 id：" + pick.profile + "\n字数：" + pick.fp.length)
+                    .setTitle("推荐风格：" + pick.styleLabel)
+                    .setMessage(
+                        "细腻档：" + pick.label + "\n" + pick.reason +
+                            "\n\n将把「风格预设」切到：" + pick.styleLabel + "（" + pick.styleId + "）" +
+                            "\n字数：" + pick.fp.length
+                    )
                     .setPositiveButton("用这个") { _, _ ->
                         cfg = MwConfigStore.load(this)
-                        cfg.put("style_preset", pick.profile)
+                        cfg.put("style_preset", pick.styleId)
                         MwConfigStore.save(this, cfg)
                         bindValues()
-                        toast("已切换到 " + pick.label)
+                        toast("风格已切到「" + pick.styleLabel + "」")
                     }
                     .setNegativeButton("不用", null)
                     .show()

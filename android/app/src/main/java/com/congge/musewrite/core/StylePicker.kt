@@ -20,7 +20,7 @@ object StylePicker {
         val length: Int,
     )
 
-    data class Pick(val profile: String, val label: String, val reason: String, val fp: Fingerprint)
+    data class Pick(val profile: String, val label: String, val styleId: String, val styleLabel: String, val reason: String, val fp: Fingerprint)
 
     private val PSYCH = listOf(
         "心想", "觉得", "感到", "意识到", "心里", "情绪", "思绪", "记得", "似乎", "仿佛",
@@ -92,10 +92,35 @@ object StylePicker {
         val reason = "人称=" + person + " 平均句长=" + String.format("%.1f", fp.avgSentence) +
             " 短句率=" + pct(fp.shortRatio) + " 对话行比=" + pct(fp.dialogueRatio) +
             " 心理词密度=" + String.format("%.2f", fp.psychRatio)
-        return Pick(profile, labelOf(profile), reason, fp)
+        val sid = styleIdOf(profile)
+        return Pick(profile, labelOf(profile), sid, styleLabelOf(sid), reason, fp)
     }
 
     private fun pct(v: Double): String = String.format("%.0f%%", v * 100)
+
+    /**
+     * 预设里真正的「风格」只有 6 个（default/action/atmosphere/dialogue/suspense/ancient），
+     * 12 个写作档案只是判别用的细分口味。这里把档案折叠到最近的那个风格 id，
+     * 否则写进 style_preset 的档案 id 在设置页下拉里根本不存在（会回落成「默认」）。
+     */
+    fun styleIdOf(profile: String): String = when (profile) {
+        "third_limited_lenglie", "third_limited_action", "third_limited_wangwen" -> "action"
+        "third_limited_xuanyi" -> "suspense"
+        "third_limited_gudian" -> "ancient"
+        "third_limited_romance" -> "dialogue"
+        "third_limited_yishi", "third_limited_baimiao", "third_omniscient_classic", "first_baimiao", "second_person" -> "atmosphere"
+        "first_inner" -> "atmosphere"
+        else -> "default"
+    }
+
+    fun styleLabelOf(id: String): String = when (id) {
+        "action" -> "动作"
+        "atmosphere" -> "氛围"
+        "dialogue" -> "对话"
+        "suspense" -> "悬疑"
+        "ancient" -> "古风"
+        else -> "默认"
+    }
 
     private fun labelOf(profile: String): String = when (profile) {
         "third_limited_baimiao" -> "第三人称限知 · 白描"
