@@ -100,6 +100,8 @@ class FloatBallService : Service() {
     private var candidates: List<Contract.Candidate> = emptyList()
     private var currentStyle: String = "default"
     private var generateJob: Job? = null
+    /** 本轮上文取自哪里（输入框/剪贴板/文件），用来在候选面板上显示。 */
+    @Volatile private var lastSourceLabel = ""
 
     override fun onCreate() {
         super.onCreate()
@@ -433,9 +435,10 @@ class FloatBallService : Service() {
         val meta = LinearLayout(this)
         meta.orientation = LinearLayout.HORIZONTAL
         meta.gravity = Gravity.CENTER_VERTICAL
+        val srcTag = if (lastSourceLabel.isEmpty()) "" else " · 上文：" + lastSourceLabel
         val info = UiKit.label(
             this,
-            "req " + result.reqId + " · " + result.elapsedMs + "ms · 点按写入，长按只复制",
+            "req " + result.reqId + " · " + result.elapsedMs + "ms" + srcTag + " · 点按写入，长按只复制",
             11f,
             UiKit.SUB,
         )
@@ -585,7 +588,9 @@ class FloatBallService : Service() {
         log.i("ui", "触发续写 prompt=" + prompt + " contextChars=" + cfg.contextChars)
         val read = reader.readContext(cfg.contextChars)
         val src = cfg.str("context_source").ifBlank { "auto" }
+        lastSourceLabel = ""
         var context = if (read.ok && src != "clipboard" && src != "file") read.context else ""
+        if (context.isNotEmpty()) lastSourceLabel = "输入框"
         log.i("ui", "取材来源=" + src + " 无障碍=" + (if (read.ok) read.context.length else "失败(" + read.code + ")"))
         if (context.isEmpty() && (src == "auto" || src == "clipboard")) {
             // 有些编辑器（MT 文本编辑器就是）不把正文暴露给无障碍，只能退一步用剪贴板里的文字当上文
@@ -595,6 +600,7 @@ class FloatBallService : Service() {
             }.getOrDefault("")
             if (clip.length >= 10) {
                 context = com.congge.musewrite.core.ContextWindow.extract(clip, clip.length, cfg.contextChars)
+                lastSourceLabel = "剪贴板"
                 log.i("ui", "无障碍读不到正文，改用剪贴板作上文 len=" + context.length)
             }
         }
@@ -610,6 +616,7 @@ class FloatBallService : Service() {
                 }.getOrNull().orEmpty()
                 if (fileText.length >= 10) {
                     context = com.congge.musewrite.core.ContextWindow.extract(fileText, fileText.length, cfg.contextChars)
+                    lastSourceLabel = "指定文件"
                     log.i("ui", "无障碍/剪贴板都拿不到，改用指定文件作法上文 len=" + context.length)
                 }
             }
