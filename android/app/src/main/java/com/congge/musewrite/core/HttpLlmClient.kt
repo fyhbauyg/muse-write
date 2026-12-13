@@ -18,6 +18,7 @@ import java.net.UnknownHostException
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
+import com.congge.musewrite.core.EndpointProbe
 
 /** 带错误码的模型调用异常（code 见 CONTRACT §7）。 */
 class LlmException(
@@ -73,6 +74,20 @@ class HttpLlmClient(private val ctx: Context, private val cfg: MwConfig, private
 
     suspend fun chat(system: String, user: String, temperature: Float, maxTokens: Int): String {
         checkEndpoint()?.let { throw LlmException(it, emptyMap(), false) }
+        return try {
+            chatOnce(system, user, temperature, maxTokens)
+        } catch (e: LlmException) {
+            // 换网（家里 Wi-Fi ↔ EasyTier）后旧地址必挂，这里自动换一个能通的再试一次。
+            if (e.code != "MW-E101" && e.code != "MW-E110") throw e
+            val found = EndpointProbe.probe(ctx, MwConfigStore.apiKey(cfg), log) ?: throw e
+            cfg.put("endpoint", found.base + "/v1/chat/completions")
+            MwConfigStore.save(ctx, cfg)
+            log.i("llm", "地址不可达，已切到 " + found.base + " 重试")
+            chatOnce(system, user, temperature, maxTokens)
+        }
+    }
+
+    private suspend fun chatOnce(system: String, user: String, temperature: Float, maxTokens: Int): String {
         val messages = JSONArray()
             .put(JSONObject().put("role", "system").put("content", system))
             .put(JSONObject().put("role", "user").put("content", user))

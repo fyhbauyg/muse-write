@@ -18,11 +18,22 @@ object EndpointProbe {
 
     private val COMMON_PORTS = listOf(8080, 8081, 80)
 
+    /** 记住打通过的地址：换网（家里 Wi-Fi ↔ EasyTier）时直接用，不用每次扫网段。 */
+    fun cachedBases(ctx: Context): List<String> =
+        MwConfigStore.prefs(ctx).getString("endpoint_cache", "").orEmpty()
+            .split(',').map { it.trim() }.filter { it.startsWith("http") }
+
+    fun remember(ctx: Context, base: String) {
+        val list = (listOf(base) + cachedBases(ctx)).distinct().take(5)
+        MwConfigStore.prefs(ctx).edit().putString("endpoint_cache", list.joinToString(",")).apply()
+    }
+
     fun probe(ctx: Context, apiKey: String, log: MwLog): Result? {
         val current = runCatching {
             MwConfigStore.load(ctx).str("endpoint")
         }.getOrDefault("")
         val hosts = LinkedHashSet<String>()
+        cachedBases(ctx).forEach { b -> hostOf(b)?.let { hosts.add(it) } }
         hostOf(current)?.let { hosts.add(it) }
         localSubnetHosts().forEach { hosts.add(it) }
         gatewayHost(ctx)?.let { hosts.add(it) }
@@ -37,6 +48,7 @@ object EndpointProbe {
                 val models = tryModels(base, apiKey, log) ?: continue
                 if (models.isNotEmpty()) {
                     log.i("probe", "采用 " + base + " models=" + models.joinToString(","))
+                    remember(ctx, base)
                     return Result(base, models)
                 }
             }
