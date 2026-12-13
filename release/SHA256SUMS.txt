@@ -1,0 +1,2 @@
+b1c4734ad047721685939641cbceede72316fc064f9ba2df2eec22910094433d  release/MuseWrite-v1.0.0-pc.exe
+405abe1314106eb03bad0bc8a6f86ca9c6ac4862f16fb4dd8ddbc631c40dc601  release/MuseWrite-v1.0.0.apk
