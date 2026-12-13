@@ -15,7 +15,8 @@ class MuseWriteApp : Application() {
         AppCtxHolder.ctx = this
         MwLog.attach(this)
         MwErrors.ensure(this)
-        runCatching { PermsHelper.ensureAccessibility(this) }
+        // 自愈放到后台：特权通道要起进程/绑服务，别卡启动。
+        Thread { runCatching { PermsHelper.ensureAccessibility(this) } }.apply { isDaemon = true }.start()
         runCatching { A11yHealJob.schedule(this) }
         runCatching { autoConfigure() }
     }
