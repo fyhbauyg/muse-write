@@ -558,6 +558,43 @@ class FloatBallService : Service() {
         }
         root.addView(chips)
 
+        // 人称与心理也放到面板里，取一段直接点上，不用回设置页
+        val personRow = LinearLayout(this)
+        personRow.orientation = LinearLayout.HORIZONTAL
+        personRow.setPadding(0, UiKit.dp(this, 6f), 0, 0)
+        val curPerson = cfg.str("person_view").ifBlank { "auto" }
+        listOf(
+            "auto" to "自动", "third_objective" to "客观", "third_limited" to "限知",
+            "third_omniscient" to "全知", "first" to "第一", "second" to "第二"
+        ).forEach { (v, label) ->
+            val chip = UiKit.chip(this, label, v == curPerson) {
+                cfg.put("person_view", v)
+                MwConfigStore.save(this, cfg)
+                showPromptPanel()
+            }
+            val lp = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+            lp.rightMargin = UiKit.dp(this, 6f)
+            personRow.addView(chip, lp)
+        }
+        root.addView(personRow)
+
+        val psychRow = LinearLayout(this)
+        psychRow.orientation = LinearLayout.HORIZONTAL
+        psychRow.setPadding(0, UiKit.dp(this, 6f), 0, 0)
+        val curPsych = cfg.str("psych").ifBlank { "auto" }
+        listOf("auto" to "心理自动", "none" to "不写心理", "light" to "少量", "free" to "自由")
+            .forEach { (v, label) ->
+                val chip = UiKit.chip(this, label, v == curPsych) {
+                    cfg.put("psych", v)
+                    MwConfigStore.save(this, cfg)
+                    showPromptPanel()
+                }
+                val lp = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+                lp.rightMargin = UiKit.dp(this, 6f)
+                psychRow.addView(chip, lp)
+            }
+        root.addView(psychRow)
+
         val actions = LinearLayout(this)
         actions.orientation = LinearLayout.HORIZONTAL
         actions.setPadding(0, UiKit.dp(this, 10f), 0, 0)

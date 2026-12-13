@@ -107,15 +107,29 @@ class HttpLlmClient(private val ctx: Context, private val cfg: MwConfig, private
             .build()
         log.d("llm", "POST " + cfg.str("endpoint") + " model=" + cfg.str("model") + " max_tokens=" + maxTokens)
         val text = execute(req)
-        val json = runCatching { JSONObject(text) }.getOrNull()
-            ?: throw LlmException("MW-E120", emptyMap(), true)
+        var json = runCatching { JSONObject(text) }.getOrNull()
+        if (json == null) {
+            // 有服务端不按 JSON 回、或夹了 SSE 前缀：先把第一个 {...} 抠出来再试一次
+            val from = text.indexOf('{')
+            val to = text.lastIndexOf('}')
+            if (from in 0 until to) {
+                json = runCatching { JSONObject(text.substring(from, to + 1)) }.getOrNull()
+            }
+            if (json == null) {
+                log.w("llm", "响应不是 JSON，前 160 字：" + text.take(160).replace("\n", " "))
+                // 极端情况：有的后端的 data 字段直接就是正文，整包当内容用，别整轮报废
+                if (text.isNotBlank() && !text.trimStart().startsWith("<")) return text
+                throw LlmException("MW-E120", mapOf("detail" to text.take(80)), true)
+            }
+        }
         val choices = json.optJSONArray("choices")
         val first = if (choices != null && choices.length() > 0) choices.optJSONObject(0) else null
         val content = first?.optJSONObject("message")?.optString("content") ?: ""
         if (content.isNotBlank()) return content
         val legacy = first?.optString("text") ?: ""
         if (legacy.isNotBlank()) return legacy
-        throw LlmException("MW-E120", emptyMap(), true)
+        log.w("llm", "choices 里没有 content，响应前 160 字：" + text.take(160).replace("\n", " "))
+        throw LlmException("MW-E120", mapOf("detail" to text.take(80)), true)
     }
 
     /** GET {base}/models 填充模型下拉；取不到时设置页允许手填。 */
