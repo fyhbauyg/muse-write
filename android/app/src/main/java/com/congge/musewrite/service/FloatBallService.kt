@@ -588,17 +588,22 @@ class FloatBallService : Service() {
             showError("MW-E140")
             return
         }
+        log.i("ui", "触发续写 prompt=" + prompt + " contextChars=" + cfg.contextChars)
         val read = reader.readContext(cfg.contextChars)
         if (!read.ok) {
+            log.w("ui", "读上文失败 code=" + read.code)
             showError(read.code)
             return
         }
+        log.i("ui", "上文已取到 len=" + read.context.length)
         val style = currentStyle
         val extra = cfg.str("system_extra")
         val context = read.context
+        log.i("ui", "style=" + currentStyle + " extraLen=" + extra.length + " 准备发请求")
         generateJob?.cancel()
-        showLoading(prompt)
+        runCatching { showLoading(prompt) }.onFailure { log.w("ui", "showLoading 失败 " + it) }
         generateJob = scope.launch {
+            log.i("ui", "协程开始")
             var failure: Throwable? = null
             val result = withContext(Dispatchers.IO) {
                 runCatching { generator.generate(context, style, prompt) }
