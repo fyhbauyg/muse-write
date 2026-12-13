@@ -19,6 +19,7 @@ import com.congge.musewrite.core.ConfigValidator
 import com.congge.musewrite.core.MwConfig
 import com.congge.musewrite.core.MwConfigStore
 import com.congge.musewrite.core.MwErrors
+import com.congge.musewrite.core.MwLog
 import com.congge.musewrite.priv.BridgeManager
 import com.congge.musewrite.service.FloatBallService
 import com.congge.musewrite.service.ReaderService
@@ -45,18 +46,34 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        val t0 = System.currentTimeMillis()
         cfg = MwConfigStore.load(this)
-        setContentView(buildUi())
+        MwLog.tryLog("boot", "onCreate: cfg 已载入 " + (System.currentTimeMillis() - t0) + "ms")
+        val content = runCatching { buildUi() }.getOrElse { e ->
+            MwLog.tryWarn("boot", "buildUi 失败: " + e.javaClass.simpleName + ": " + (e.message ?: ""))
+            // 兜底：至少把界面画出来，别停在开屏
+            android.widget.TextView(this).apply {
+                text = "界面加载失败：" + e.javaClass.simpleName + "\n" + (e.message ?: "")
+                textSize = 13f
+                setPadding(48, 96, 48, 48)
+            }
+        }
+        setContentView(content)
+        MwLog.tryLog("boot", "onCreate: 首帧内容已设置 " + (System.currentTimeMillis() - t0) + "ms")
         // 首帧之后再干这些：任何网络/绑服务都不许挡住开屏
         window.decorView.postDelayed({ runCatching { autoAskShizukuOnce() } }, 800)
         window.decorView.postDelayed({ runCatching { maybeCheckUpdate() } }, 1500)
         askNotificationPermission()
-        // 单文件安装即可用：有 WRITE_SECURE_SETTINGS 时自己打开无障碍；没有就保持「去开启」手动路径
-        runCatching {
-            if (!ReaderService.isConnected()) {
-                com.congge.musewrite.core.PermsHelper.ensureAccessibility(this)
+        // 单文件安装即可用：自己打开无障碍。**必须在后台线程**——没有 WRITE_SECURE_SETTINGS 时
+        // 会走特权通道（Shizuku 绑定最长 10s，还重试一次），放主线程就是卡开屏。
+        Thread {
+            runCatching {
+                if (!ReaderService.isConnected()) {
+                    com.congge.musewrite.core.PermsHelper.ensureAccessibility(this)
+                }
             }
-        }
+            runOnUiThread { runCatching { refresh() } }
+        }.apply { isDaemon = true }.start()
     }
 
     override fun onResume() {

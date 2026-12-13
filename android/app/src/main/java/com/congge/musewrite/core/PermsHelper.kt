@@ -4,6 +4,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.provider.Settings
 import com.congge.musewrite.priv.BridgeManager
+import com.congge.musewrite.contract.ExecResult
 import com.congge.musewrite.service.ReaderService
 import kotlinx.coroutines.runBlocking
 
@@ -49,10 +50,21 @@ object PermsHelper {
         accessibilityEnabled(ctx)
     }.getOrDefault(false)
 
-    /** 特权通道：和 Scene 一样的两条 settings 命令。会阻塞，请在后台线程调用。 */
+    /** 特权通道：和 Scene 一样的两条 settings 命令。会阻塞；万一被主线程调用，自己挪到子线程再等。 */
     fun enableViaPrivilege(ctx: Context): Boolean {
+        val onMain = android.os.Looper.myLooper() == android.os.Looper.getMainLooper()
         val ok = runCatching {
-            runBlocking { BridgeManager.get(ctx).restartAccessibility() }
+            if (onMain) {
+                MwLog.tryWarn("a11y", "enableViaPrivilege 被主线程调用，已改到子线程执行")
+                var out: ExecResult? = null
+                val t = Thread {
+                    out = runCatching { runBlocking { BridgeManager.get(ctx).restartAccessibility() } }.getOrNull()
+                }
+                t.start(); t.join(25_000)
+                out
+            } else {
+                runBlocking { BridgeManager.get(ctx).restartAccessibility() }
+            }
         }.getOrNull()
         if (ok == null) {
             MwLog.tryWarn("a11y", "特权通道不可用，无法自动开启无障碍")
