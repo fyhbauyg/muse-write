@@ -66,7 +66,7 @@ class MainActivity : Activity() {
         window.decorView.postDelayed({ runCatching { autoAskShizukuOnce() } }, 3000)
         window.decorView.postDelayed({ runCatching { maybeCheckUpdate() } }, 5000)
         askNotificationPermission()
-        // 单文件安装即可用：有 WRITE_SECURE_SETTINGS 时自己打开无障碍（纯本地写，不碰特权通道）
+        // 单文件安装即可用：先试自己写，写不动再走特权通道（全在后台线程，不挡界面）
         Thread {
             runCatching {
                 if (!ReaderService.isConnected()) {
