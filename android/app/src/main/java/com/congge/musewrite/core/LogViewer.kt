@@ -30,6 +30,12 @@ object LogViewer {
         return sb.toString()
     }
 
+    /** 导出到用户自选的 Uri（SAF「保存到…」，不需要任何存储权限）。 */
+    fun exportToUri(ctx: Context, uri: android.net.Uri) {
+        val out = ctx.contentResolver.openOutputStream(uri) ?: throw IllegalStateException("打不开目标文件")
+        out.use { it.write(readTail(ctx, 5000).toByteArray(Charsets.UTF_8)) }
+    }
+
     /** 导出到系统「下载」目录（走 MediaStore，不需要存储权限）。返回展示用的位置。 */
     fun exportToDownloads(ctx: Context): String? = runCatching {
         val name = "musewrite-" + SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date()) + ".txt"

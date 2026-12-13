@@ -44,6 +44,7 @@ class SettingsActivity : Activity() {
     private companion object {
         const val REQ_EXPORT = 1001
         const val REQ_IMPORT = 1002
+        const val REQ_EXPORT_LOG = 1003
     }
 
 
@@ -176,10 +177,8 @@ class SettingsActivity : Activity() {
         val logRow = LinearLayout(this)
         logRow.orientation = LinearLayout.HORIZONTAL
         logRow.addView(UiKit.button(this, "查看日志", false) { showLogsDialog() })
-        logRow.addView(UiKit.spacer(this, 8f))
-        logRow.addView(UiKit.button(this, "导出到下载", false) { exportLogs() })
         root.addView(logRow)
-        root.addView(UiKit.label(this, "导出文件名 musewrite-<时间>.txt，直接发给我就行。", 12f, UiKit.SUB))
+        root.addView(UiKit.label(this, "点开后可在弹窗里导出，导出位置由你自己选。", 12f, UiKit.SUB))
 
         root.addView(section("关于"))
         val ver = com.congge.musewrite.core.UpdateChecker.currentVersion(this)
@@ -413,19 +412,20 @@ class SettingsActivity : Activity() {
         AlertDialog.Builder(this)
             .setTitle("日志（最近 " + text.lineSequence().count() + " 行）")
             .setView(ScrollView(this).apply { addView(tv) })
-            .setPositiveButton("导出") { _, _ -> exportLogs() }
+            .setPositiveButton("导出") { _, _ ->
+                runCatching {
+                    val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                        addCategory(Intent.CATEGORY_OPENABLE)
+                        type = "text/plain"
+                        putExtra(Intent.EXTRA_TITLE, "musewrite-log.txt")
+                    }
+                    startActivityForResult(intent, REQ_EXPORT_LOG)
+                }.onFailure { toast("打不开保存对话框：" + (it.message ?: "")) }
+            }
             .setNegativeButton("关闭", null)
             .show()
     }
 
-    private fun exportLogs() {
-        scope.launch {
-            val where = withContext(Dispatchers.IO) {
-                com.congge.musewrite.core.LogViewer.exportToDownloads(this@SettingsActivity)
-            }
-            toast(if (where == null) "导出失败" else "已导出到 " + where)
-        }
-    }
 
     private fun checkUpdateNow() {
         val next = cfg.copyOf()
@@ -563,6 +563,11 @@ class SettingsActivity : Activity() {
                 runCatching { collect(next) }
                 runCatching { MwConfigStore.exportToUri(this, uri, next) }
                     .onSuccess { toast("已导出到所选位置") }
+                    .onFailure { toast("导出失败：" + (it.message ?: it.javaClass.simpleName)) }
+            }
+            REQ_EXPORT_LOG -> {
+                runCatching { com.congge.musewrite.core.LogViewer.exportToUri(this, uri) }
+                    .onSuccess { toast("日志已导出到所选位置") }
                     .onFailure { toast("导出失败：" + (it.message ?: it.javaClass.simpleName)) }
             }
             REQ_IMPORT -> {

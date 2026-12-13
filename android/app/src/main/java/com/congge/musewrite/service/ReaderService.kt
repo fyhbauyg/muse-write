@@ -155,6 +155,39 @@ class ReaderService : AccessibilityService() {
         return best
     }
 
+    /**
+     * 兜底：不少编辑器（MT 的文本编辑器、部分笔记）把正文画在自定义 View 里，节点不是 EditText，
+     * 但会把文字暴露成 text。这里找「有文字且聚焦/有光标」的节点当载体，否则读不到上文。
+     */
+    private fun findTextCarrier(root: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+        val queue = ArrayDeque<AccessibilityNodeInfo>()
+        queue.add(root)
+        var guard = 0
+        var best: AccessibilityNodeInfo? = null
+        var bestScore = -1
+        while (queue.isNotEmpty() && guard < 400) {
+            guard++
+            val node = queue.removeFirst()
+            val text = runCatching { node.text?.toString() ?: "" }.getOrDefault("")
+            if (text.isNotEmpty()) {
+                var score = text.length.coerceAtMost(50)
+                if (runCatching { node.isFocused }.getOrDefault(false)) score += 30
+                val sel = runCatching { node.textSelectionStart }.getOrDefault(-1)
+                if (sel >= 0) score += 20
+                if (isEditableNode(node)) score += 40
+                if (score > bestScore) {
+                    bestScore = score
+                    best = node
+                }
+            }
+            for (i in 0 until node.childCount) {
+                val child = runCatching { node.getChild(i) }.getOrNull() ?: continue
+                queue.add(child)
+            }
+        }
+        return best
+    }
+
     private fun toTarget(node: AccessibilityNodeInfo): Target {
         val text = runCatching { node.text?.toString() ?: "" }.getOrDefault("")
         var start = -1
@@ -178,6 +211,12 @@ class ReaderService : AccessibilityService() {
                 diagnostics.append(root.packageName).append(":editable:").append(if (focused) "focused" else "unfocused").append(";")
                 logger().d("a11y", "target found " + diagnostics)
                 return toTarget(editable)
+            }
+            val carrier = findTextCarrier(root)
+            if (carrier != null) {
+                diagnostics.append(root.packageName).append(":carrier;")
+                logger().d("a11y", "target found(carrier) " + diagnostics)
+                return toTarget(carrier)
             }
             diagnostics.append(root.packageName).append(":none;")
         }
