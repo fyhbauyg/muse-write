@@ -20,6 +20,8 @@ class Generator(private val ctx: Context, private val cfg: MwConfig, private val
 
     fun styleLabel(name: String): String = pack.styleLabel(name)
 
+    fun styleShortLabel(name: String): String = pack.styleShortLabel(name)
+
     suspend fun generate(context: String, style: String, customPrompt: String): Contract.GenerateResult {
         val started = System.currentTimeMillis()
         val reqId = newReqId()

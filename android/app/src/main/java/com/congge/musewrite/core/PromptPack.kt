@@ -14,6 +14,9 @@ class PromptPack(private val pack: Contract.Pack) {
 
     fun styleLabel(name: String): String = STYLE_LABELS[name] ?: name
 
+    /** 悬浮窗提示面板里用的短标签（长解释会把手柄挤成竖排）。 */
+    fun styleShortLabel(name: String): String = STYLE_SHORT[name] ?: name
+
     fun render(context: String, style: String, systemExtra: String, customPrompt: String): Contract.Messages =
         Contract.renderMessages(
             pack = pack,
@@ -40,6 +43,15 @@ class PromptPack(private val pack: Contract.Pack) {
 
     companion object {
         val STYLE_ORDER = listOf("default", "action", "atmosphere", "dialogue", "suspense", "ancient")
+        val STYLE_SHORT = mapOf(
+            "default" to "默认",
+            "action" to "动作",
+            "atmosphere" to "氛围",
+            "dialogue" to "对话",
+            "suspense" to "悬疑",
+            "ancient" to "古风",
+        )
+
         // 下拉里直接带解释，避免只看到一个笼统的词
         val STYLE_LABELS = mapOf(
             "default" to "默认（不限风格）",

@@ -340,7 +340,7 @@ class FloatBallService : Service() {
         if (styles.isEmpty()) return
         val idx = styles.indexOf(currentStyle).let { if (it < 0) 0 else it }
         currentStyle = styles[(idx + 1) % styles.size]
-        toast("风格：" + generator.styleLabel(currentStyle))
+        toast("风格：" + generator.styleShortLabel(currentStyle))
     }
 
     // ---------- 面板 ----------
@@ -389,7 +389,7 @@ class FloatBallService : Service() {
         val t = UiKit.label(this, title, 13f, UiKit.SUB)
         val tLp = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         row.addView(t, tLp)
-        val style = UiKit.label(this, generator.styleLabel(currentStyle), 12f, UiKit.ACCENT)
+        val style = UiKit.label(this, generator.styleShortLabel(currentStyle), 12f, UiKit.ACCENT)
         style.setPadding(UiKit.dp(this, 8f), UiKit.dp(this, 3f), UiKit.dp(this, 8f), UiKit.dp(this, 3f))
         style.background = UiKit.round(UiKit.CARD, 10f, UiKit.STROKE, 1f)
         style.setOnClickListener { cycleStyle() }
@@ -545,7 +545,7 @@ class FloatBallService : Service() {
         chips.orientation = LinearLayout.HORIZONTAL
         chips.setPadding(0, UiKit.dp(this, 8f), 0, 0)
         generator.styles().forEach { s ->
-            val chip = UiKit.chip(this, generator.styleLabel(s), s == currentStyle) {
+            val chip = UiKit.chip(this, generator.styleShortLabel(s), s == currentStyle) {
                 currentStyle = s
                 showPromptPanel()
             }
@@ -584,8 +584,10 @@ class FloatBallService : Service() {
         }
         log.i("ui", "触发续写 prompt=" + prompt + " contextChars=" + cfg.contextChars)
         val read = reader.readContext(cfg.contextChars)
-        var context = if (read.ok) read.context else ""
-        if (context.isEmpty()) {
+        val src = cfg.str("context_source").ifBlank { "auto" }
+        var context = if (read.ok && src != "clipboard" && src != "file") read.context else ""
+        log.i("ui", "取材来源=" + src + " 无障碍=" + (if (read.ok) read.context.length else "失败(" + read.code + ")"))
+        if (context.isEmpty() && (src == "auto" || src == "clipboard")) {
             // 有些编辑器（MT 文本编辑器就是）不把正文暴露给无障碍，只能退一步用剪贴板里的文字当上文
             val clip = runCatching {
                 val cm = getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
@@ -596,7 +598,10 @@ class FloatBallService : Service() {
                 log.i("ui", "无障碍读不到正文，改用剪贴板作上文 len=" + context.length)
             }
         }
-        if (context.isEmpty()) {
+        if (context.isEmpty() && (src == "auto" || src == "clipboard")) {
+            log.w("ui", "剪贴板没有可用文字")
+        }
+        if (context.isEmpty() && (src == "auto" || src == "file")) {
             // 第三种来源：用户在设置里指定的文件（MT 这类自绘编辑器只能这样）
             val uriStr = com.congge.musewrite.core.MwConfigStore.prefs(this).getString("context_file_uri", "").orEmpty()
             if (uriStr.isNotBlank()) {

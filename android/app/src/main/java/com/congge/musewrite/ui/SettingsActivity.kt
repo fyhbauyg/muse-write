@@ -217,6 +217,16 @@ class SettingsActivity : Activity() {
         root.addView(UiKit.label(this, "点开后可在弹窗里导出，导出位置由你自己选。", 12f, UiKit.SUB))
 
         root.addView(section("续写取材"))
+        spinnerField(
+            root, "context_source", "从哪儿取上文",
+            listOf("auto", "accessibility", "clipboard", "file"),
+            listOf(
+                "自动：输入框 → 剪贴板 → 文件",
+                "只要输入框（无障碍读到的正文）",
+                "只要剪贴板（先复制再点悬浮球）",
+                "只要文件（设置里选的那个文件）"
+            )
+        )
         val ctxRow = LinearLayout(this)
         ctxRow.orientation = LinearLayout.HORIZONTAL
         ctxRow.addView(UiKit.button(this, "选一个文件当上文", false) {
