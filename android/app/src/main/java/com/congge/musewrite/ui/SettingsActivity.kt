@@ -103,8 +103,7 @@ class SettingsActivity : Activity() {
         val modelInput = editField(modelRow, "model", "模型名 model", "Qwen3.5", false, weight = true)
         modelRow.addView(UiKit.spacer(this, 8f))
         modelRow.addView(UiKit.button(this, "拉取列表", false) { fetchModels() })
-        modelRow.addView(UiKit.button(this, "自动探测地址", false) { probeEndpoint() })
-        modelRow.addView(UiKit.button(this, "测接口", false) { testModelsEndpoint() })
+
         root.addView(modelRow)
         editField(root, "api_key", "密钥 api_key（仅来源=config 时生效）", "留空表示不用", false, password = true)
         spinnerField(root, "api_key_source", "密钥来源 api_key_source",
@@ -167,6 +166,18 @@ class SettingsActivity : Activity() {
         io.addView(UiKit.spacer(this, 8f))
         io.addView(UiKit.button(this, "导入配置", false) { importConfig() })
         root.addView(io)
+
+        // 排障工具：平时不用看，接口连不上时才进来点
+        root.addView(section("排障"))
+        val dbgHint = UiKit.label(this, "连不上时：先「测接口」看真实报错，再「自动探测地址」让它自己找。", 12f, UiKit.SUB)
+        root.addView(dbgHint)
+        val dbg = LinearLayout(this)
+        dbg.orientation = LinearLayout.HORIZONTAL
+        dbg.setPadding(0, UiKit.dp(this, 6f), 0, 0)
+        dbg.addView(UiKit.button(this, "测接口", false) { testModelsEndpoint() })
+        dbg.addView(UiKit.spacer(this, 8f))
+        dbg.addView(UiKit.button(this, "自动探测地址", false) { probeEndpoint() })
+        root.addView(dbg)
 
         val foot = UiKit.label(this, "配置字段与 PC 端完全同名，导出的 config.json 可直接互拷。", 12f, UiKit.SUB)
         foot.setPadding(0, UiKit.dp(this, 12f), 0, UiKit.dp(this, 24f))
