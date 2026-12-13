@@ -54,3 +54,15 @@ node tools/verify_contract.mjs         # 79 项自检，退出码 0 才算契约
 A-8、P-5（`muse_write.py` 的 `threading.Timer` 未持有引用）、P-6、P-8、A-9、B-5。
 
 修复顺序建议：A-4 → A-6 → P-3 → low 批量。
+
+## 发布前自检
+
+```bash
+node tools/preflight.mjs     # 危险路径 + 密钥模式，非 0 退出即不得发布
+node tools/verify_contract.mjs
+```
+
+## 已知取舍
+
+- **`android:usesCleartextTraffic="true"`**：本工具默认直连局域网内的本机模型端点（`http://192.168.x.x:8080`、`http://127.0.0.1:9099`），明文 HTTP 是必要条件。想全程走 HTTPS 时请在设置里换成 `https://` 端点，并注意下迭代 P-3 会把「允许明文」与「跳过证书校验」拆成两个独立开关。
+- **自检常量 `sk-selftest-…`**：仅出现在 PC `--selftest` 的日志打码断言里，不进入任何产物；部分密钥扫描器会误报，已登记。
