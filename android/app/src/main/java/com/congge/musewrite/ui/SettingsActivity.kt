@@ -45,6 +45,7 @@ class SettingsActivity : Activity() {
         const val REQ_EXPORT = 1001
         const val REQ_IMPORT = 1002
         const val REQ_EXPORT_LOG = 1003
+        const val REQ_STYLE = 1004
     }
 
 
@@ -124,6 +125,19 @@ class SettingsActivity : Activity() {
         seekField(root, "max_tokens", "单次上限 max_tokens", 32, 2048, 1f, "%.0f")
         seekField(root, "context_chars", "上文长度 context_chars", 100, 4000, 1f, "%.0f")
         spinnerField(root, "style_preset", "风格预设 style_preset", styleValues, styleLabels)
+        val autoStyle = LinearLayout(this)
+        autoStyle.orientation = LinearLayout.HORIZONTAL
+        autoStyle.addView(UiKit.button(this, "用我的文章自动选风格", false) {
+            runCatching {
+                val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                    type = "text/*"
+                }
+                startActivityForResult(intent, REQ_STYLE)
+            }.onFailure { toast("打不开文件选择器：" + (it.message ?: "")) }
+        })
+        root.addView(autoStyle)
+        root.addView(UiKit.label(this, "选一篇你自己写的小说/片段（txt 等纯文本），我会算句式指纹并挑最接近的风格预设。", 12f, UiKit.SUB))
         editField(root, "system_extra", "个人偏好 system_extra（≤200 字，中文）", "例如：句子再冷一点", false)
         seekField(root, "min_chars", "候选最短 min_chars", 4, 200, 1f, "%.0f")
         seekField(root, "max_chars", "候选最长 max_chars", 20, 600, 1f, "%.0f")
@@ -564,6 +578,32 @@ class SettingsActivity : Activity() {
                 runCatching { MwConfigStore.exportToUri(this, uri, next) }
                     .onSuccess { toast("已导出到所选位置") }
                     .onFailure { toast("导出失败：" + (it.message ?: it.javaClass.simpleName)) }
+            }
+            REQ_STYLE -> {
+                val text = runCatching {
+                    contentResolver.openInputStream(uri)?.use { it.readBytes().toString(Charsets.UTF_8) }
+                }.getOrNull().orEmpty()
+                if (text.trim().length < 40) {
+                    toast("这段文字太短（至少几十个字才能判断风格）")
+                    return
+                }
+                val pick = com.congge.musewrite.core.StylePicker.pick(text)
+                if (pick == null) {
+                    toast("文字太少，判断不了")
+                    return
+                }
+                AlertDialog.Builder(this)
+                    .setTitle("推荐风格：" + pick.label)
+                    .setMessage(pick.reason + "\n\n预设 id：" + pick.profile + "\n字数：" + pick.fp.length)
+                    .setPositiveButton("用这个") { _, _ ->
+                        cfg = MwConfigStore.load(this)
+                        cfg.put("style_preset", pick.profile)
+                        MwConfigStore.save(this, cfg)
+                        bindValues()
+                        toast("已切换到 " + pick.label)
+                    }
+                    .setNegativeButton("不用", null)
+                    .show()
             }
             REQ_EXPORT_LOG -> {
                 runCatching { com.congge.musewrite.core.LogViewer.exportToUri(this, uri) }

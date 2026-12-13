@@ -209,13 +209,13 @@ class ReaderService : AccessibilityService() {
             if (editable != null) {
                 val focused = editable.isFocused
                 diagnostics.append(root.packageName).append(":editable:").append(if (focused) "focused" else "unfocused").append(";")
-                logger().d("a11y", "target found " + diagnostics)
+                logger().i("a11y", "target found(editable) " + diagnostics)
                 return toTarget(editable)
             }
             val carrier = findTextCarrier(root)
             if (carrier != null) {
                 diagnostics.append(root.packageName).append(":carrier;")
-                logger().d("a11y", "target found(carrier) " + diagnostics)
+                logger().i("a11y", "target found(carrier) " + diagnostics)
                 return toTarget(carrier)
             }
             diagnostics.append(root.packageName).append(":none;")
@@ -235,7 +235,12 @@ class ReaderService : AccessibilityService() {
     /** 读光标前上文（§2.1），失败给出 MW-E141 / MW-E160。 */
     fun readContext(contextChars: Int): ReadResult {
         val target = currentTarget() ?: return ReadResult(false, "", "MW-E141")
-        val ctx = ContextWindow.extract(target.text, target.selStart, contextChars)
+        var ctx = ContextWindow.extract(target.text, target.selStart, contextChars)
+        if (ctx.isEmpty() && target.text.isNotEmpty()) {
+            // 光标位不可用（有些编辑器给 0 或 -1）时，退化为「取正文末尾」当上文，总比直接报 E160 有用
+            logger().i("a11y", "caret unusable(selStart=" + target.selStart + ")，改用正文末尾作上文")
+            ctx = ContextWindow.extract(target.text, target.text.length, contextChars)
+        }
         if (ctx.trim().length < 4) return ReadResult(false, "", "MW-E160")
         logger().d("a11y", "read ctx_chars=" + ctx.length + " sel=" + target.selStart + "/" + target.text.length)
         return ReadResult(true, ctx, "")
