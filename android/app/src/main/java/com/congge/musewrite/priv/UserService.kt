@@ -13,8 +13,9 @@ import java.util.concurrent.TimeUnit
 class UserService : IRemoteService.Stub() {
 
     override fun exec(command: String, timeoutMs: Long): String {
-        val uid = Binder.getCallingUid()
-        if (uid != 0 && uid != 2000) return "-1|" + b64("") + "|" + b64("denied caller uid=" + uid)
+        // 调用方永远是「持有 Shizuku 授权的本应用」（uid = 应用 uid，既不是 0 也不是 2000），
+        // 所以这里只记录 uid 用于审计，不再做 uid 白名单——之前那段白名单把正常调用全拦了。
+        android.util.Log.i("MuseWrite", "user-service exec from uid=" + Binder.getCallingUid())
         return runCommand(command, timeoutMs)
     }
 
