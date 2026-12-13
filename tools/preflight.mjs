@@ -54,5 +54,18 @@ for (const f of tracked) {
   });
 }
 
+// 凭据闸门：任何硬编码凭据直接判失败
+try {
+  const out = execFileSync("node", ["tools/secret_scan.mjs"], { encoding: "utf8" });
+  const hits = /hits=(\d+)/.exec(out);
+  if (hits && Number(hits[1]) > 0) {
+    console.log(out.trim());
+    bad += Number(hits[1]);
+  }
+} catch (e) {
+  console.log("preflight: secret_scan 失败 " + (e?.stdout || e?.message || ""));
+  bad += 1;
+}
+
 console.log("preflight: tracked=" + tracked.length + " problems=" + bad);
 process.exit(bad === 0 ? 0 : 1);
