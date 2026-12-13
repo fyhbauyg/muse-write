@@ -128,16 +128,6 @@ class MainActivity : Activity() {
         val actions2 = LinearLayout(this)
         actions2.orientation = LinearLayout.HORIZONTAL
         actions2.setPadding(0, UiKit.dp(this, 8f), 0, 0)
-        actions2.addView(UiKit.button(this, "立即生成三条", false) {
-            if (!ReaderService.isConnected()) {
-                toast(MwErrors.zh("MW-E140"))
-                openAccessibilitySettings()
-            } else {
-                FloatBallService.send(this, FloatBallService.ACTION_GENERATE)
-            }
-        })
-        actions2.addView(UiKit.spacer(this, 8f))
-        actions2.addView(UiKit.button(this, "日志", false) { showLogs() })
         actions2.addView(UiKit.button(this, "设置", false) {
             startActivity(Intent(this, SettingsActivity::class.java))
         })

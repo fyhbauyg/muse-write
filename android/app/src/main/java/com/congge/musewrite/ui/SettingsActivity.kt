@@ -165,6 +165,15 @@ class SettingsActivity : Activity() {
         io.addView(UiKit.button(this, "导入配置", false) { importConfig() })
         root.addView(io)
 
+        root.addView(section("日志"))
+        val logRow = LinearLayout(this)
+        logRow.orientation = LinearLayout.HORIZONTAL
+        logRow.addView(UiKit.button(this, "查看日志", false) { showLogsDialog() })
+        logRow.addView(UiKit.spacer(this, 8f))
+        logRow.addView(UiKit.button(this, "导出到下载", false) { exportLogs() })
+        root.addView(logRow)
+        root.addView(UiKit.label(this, "导出文件名 musewrite-<时间>.txt，直接发给我就行。", 12f, UiKit.SUB))
+
         root.addView(section("关于"))
         val ver = com.congge.musewrite.core.UpdateChecker.currentVersion(this)
         val verRow = LinearLayout(this)
@@ -386,6 +395,31 @@ class SettingsActivity : Activity() {
     }
 
     /** 只做一件事：拿当前地址打一次 /v1/models，把真实结果说出来，排障用。 */
+    private fun showLogsDialog() {
+        val text = com.congge.musewrite.core.LogViewer.readTail(this)
+        val tv = TextView(this).apply {
+            this.text = text
+            textSize = 11f
+            setTextIsSelectable(true)
+            setPadding(24, 16, 24, 16)
+        }
+        AlertDialog.Builder(this)
+            .setTitle("日志（最近 " + text.lineSequence().count() + " 行）")
+            .setView(ScrollView(this).apply { addView(tv) })
+            .setPositiveButton("导出") { _, _ -> exportLogs() }
+            .setNegativeButton("关闭", null)
+            .show()
+    }
+
+    private fun exportLogs() {
+        scope.launch {
+            val where = withContext(Dispatchers.IO) {
+                com.congge.musewrite.core.LogViewer.exportToDownloads(this@SettingsActivity)
+            }
+            toast(if (where == null) "导出失败" else "已导出到 " + where)
+        }
+    }
+
     private fun checkUpdateNow() {
         val next = cfg.copyOf()
         scope.launch {
