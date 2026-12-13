@@ -14,33 +14,51 @@ class MuseWriteApp : Application() {
         super.onCreate()
         AppCtxHolder.ctx = this
         MwErrors.ensure(this)
-        // 只要进程被拉起（冷启动 / 开机广播 / 定时任务），就把无障碍补回来。
         runCatching { PermsHelper.ensureAccessibility(this) }
         runCatching { A11yHealJob.schedule(this) }
-        runCatching { autoFixEndpoint() }
+        runCatching { autoConfigure() }
     }
 
     /**
-     * 换网段后旧地址（192.168.x.y / 127.0.0.1）都会失效。
-     * 启动时先验一次当前地址，不通就扫本机网段自动换掉，省得用户手填。
+     * 用户不想填任何东西：地址、key、模型都自己搞定。
+     * 顺序：先用已存配置试 → 不行就按「常见 key」逐个试探测 → 把能用的地址/key/模型写回。
      */
-    private fun autoFixEndpoint() {
+    private fun autoConfigure() {
         val cfg = MwConfigStore.load(this)
         Thread {
             runCatching {
                 val log = MwLog(this, cfg)
-                val key = MwConfigStore.apiKey(cfg)
-                val current = runCatching { java.net.URI(cfg.str("endpoint")) }.getOrNull() ?: return@runCatching
-                val scheme = current.scheme ?: "http"
-                val base0 = scheme + "://" + current.host + ":" + (if (current.port > 0) current.port else 80)
-                val ok = EndpointProbe.tryModels(base0, key, log)?.isNotEmpty() == true
-                log.i("app", "当前地址 " + base0 + " 可用=" + ok)
-                if (ok) return@runCatching
-                val found = EndpointProbe.probe(this, key, log) ?: return@runCatching
-                cfg.put("endpoint", found.base + "/v1/chat/completions")
-                MwConfigStore.save(this, cfg)
-                log.i("app", "已自动改用 " + found.base + " models=" + found.models.joinToString(","))
+                val storedKey = MwConfigStore.apiKey(cfg)
+                val current = runCatching { java.net.URI(cfg.str("endpoint")) }.getOrNull()
+                if (current?.host != null) {
+                    val base0 = (current.scheme ?: "http") + "://" + current.host +
+                        ":" + (if (current.port > 0) current.port else 80)
+                    // 已存配置能通就什么都不做
+                    for (k in EndpointProbe.keyCandidates(storedKey)) {
+                        val m = EndpointProbe.tryModels(base0, k, log) ?: continue
+                        if (m.isEmpty()) continue
+                        log.i("app", "已存地址可用 " + base0 + " models=" + m.joinToString(","))
+                        applyFound(cfg, base0, m, k)
+                        return@runCatching
+                    }
+                }
+                val found = EndpointProbe.probeWithKeys(this, EndpointProbe.keyCandidates(storedKey), log)
+                    ?: return@runCatching
+                applyFound(cfg, found.base, found.models, found.apiKey)
+                log.i("app", "自动配置完成 " + found.base + " key=" + (if (found.apiKey.isEmpty()) "(无)" else "(已填)")
+                    + " model=" + cfg.str("model"))
             }
         }.apply { isDaemon = true }.start()
+    }
+
+    private fun applyFound(cfg: com.congge.musewrite.core.MwConfig, base: String, models: List<String>, key: String) {
+        cfg.put("endpoint", base + "/v1/chat/completions")
+        if (models.isNotEmpty() && cfg.str("model").isBlank()) cfg.put("model", models.first())
+        if (models.isNotEmpty()) cfg.put("model", models.first())
+        if (key.isNotEmpty() && MwConfigStore.apiKey(cfg) != key) {
+            cfg.put("api_key", key)
+            cfg.put("api_key_source", "config")
+        }
+        MwConfigStore.save(this, cfg)
     }
 }

@@ -3,22 +3,20 @@ package com.congge.musewrite.core
 import android.content.Context
 import android.net.ConnectivityManager
 import java.net.Inet4Address
-import java.net.InetSocketAddress
 import java.net.NetworkInterface
-import java.net.Socket
 
 /**
- * 地址自动探测：手机和电脑不在同一网段、或电脑换了网卡时，192.168.x.y 会失效。
- * 这里枚举「本机各网段的 .1/.2/.3 + 网关」× 常见端口（8080/8081/80），
- * 逐个 GET /v1/models，第一个回 200 且能解析出模型名的就是它。
+ * 地址自动探测：不要求用户填任何东西。
+ * 1) 先用「缓存地址 + 本机网段常见主机」逐个试 key，谁能返回模型列表就用谁；
+ * 2) 都不行就把本机每个网段的 /24 并行扫一遍，收集所有会答 HTTP 的主机，再逐个试 key；
+ * 3) 找到后写回配置并记进缓存。网关（.1）不优先，避免把路由器当成模型服务。
  */
 object EndpointProbe {
 
-    data class Result(val base: String, val models: List<String>)
+    data class Result(val base: String, val models: List<String>, val apiKey: String = "")
 
     private val COMMON_PORTS = listOf(8080, 8081, 80)
 
-    /** 记住打通过的地址：换网（家里 Wi-Fi ↔ EasyTier）时直接用，不用每次扫网段。 */
     fun cachedBases(ctx: Context): List<String> =
         MwConfigStore.prefs(ctx).getString("endpoint_cache", "").orEmpty()
             .split(',').map { it.trim() }.filter { it.startsWith("http") }
@@ -28,53 +26,68 @@ object EndpointProbe {
         MwConfigStore.prefs(ctx).edit().putString("endpoint_cache", list.joinToString(",")).apply()
     }
 
-    fun probe(ctx: Context, apiKey: String, log: MwLog): Result? {
-        val current = runCatching {
-            MwConfigStore.load(ctx).str("endpoint")
-        }.getOrDefault("")
-        val hosts = LinkedHashSet<String>()
-        cachedBases(ctx).forEach { b -> hostOf(b)?.let { hosts.add(it) } }
-        hostOf(current)?.let { hosts.add(it) }
-        localSubnetHosts().forEach { hosts.add(it) }
-        gatewayHost(ctx)?.let { hosts.add(it) }
-        val ports = LinkedHashSet<Int>()
-        portOf(current)?.let { ports.add(it) }
-        ports.addAll(COMMON_PORTS)
+    /** 只试用户自己填的那把钥匙，以及「不填」——绝不猜测、不内置任何密钥。 */
+    fun keyCandidates(stored: String): List<String> =
+        listOf(stored, "").map { it.trim() }.distinct()
 
-        log.d("probe", "候选 " + hosts.joinToString(",") + " 端口 " + ports.joinToString(","))
-        for (h in hosts) {
-            for (p in ports) {
-                val base = "http://" + h + ":" + p
-                val models = tryModels(base, apiKey, log) ?: continue
-                if (models.isNotEmpty()) {
-                    log.i("probe", "采用 " + base + " models=" + models.joinToString(","))
-                    remember(ctx, base)
-                    return Result(base, models)
-                }
+    fun probe(ctx: Context, apiKey: String, log: MwLog): Result? = probeWithKeys(ctx, keyCandidates(apiKey), log)
+
+    fun probeWithKeys(ctx: Context, keys: List<String>, log: MwLog): Result? {
+        // 1) 快速路径：缓存地址 → 当前地址 → 本机网段 .2/.3/.100/.1
+        for (b in quickBases(ctx)) {
+            tryKeys(b, keys, log)?.let {
+                remember(ctx, b)
+                log.i("probe", "采用 " + b + " models=" + it.joinToString(","))
+                return Result(b, it, matchedKey)
             }
         }
-
-        // 常见猜测没中就整段 /24 扫一遍：EasyTier / Wi-Fi 换网时电脑不一定在 .1/.2。
-        log.i("probe", "猜测未命中，开始扫网段")
+        // 2) 整段扫描：找出所有会答话的主机，逐个试 key
+        log.i("probe", "快速候选未命中，开始扫网段")
         for (subnet in localSubnets()) {
-            val hit = sweepSubnet(subnet, ports.elementAt(0), apiKey, log) ?: continue
-            remember(ctx, hit.first)
-            return Result(hit.first, hit.second)
+            for (host in sweepResponders(subnet, log)) {
+                val base = "http://" + host + ":8080"
+                val m = tryKeys(base, keys, log) ?: continue
+                remember(ctx, base)
+                log.i("probe", "采用 " + base + " models=" + m.joinToString(","))
+                return Result(base, m, matchedKey)
+            }
         }
         log.w("probe", "全部候选都没通")
         return null
     }
 
-    /** 直接查 /v1/models；兼容 OpenAI 的 data[].id 与本机 llama 的 models[].name。 */
+    @Volatile
+    private var matchedKey = ""
+
+    private fun tryKeys(base: String, keys: List<String>, log: MwLog): List<String>? {
+        for (k in keys) {
+            val m = tryModels(base, k, log)
+            if (!m.isNullOrEmpty()) { matchedKey = k; return m }
+        }
+        return null
+    }
+
+    private fun quickBases(ctx: Context): List<String> {
+        val out = LinkedHashSet<String>()
+        cachedBases(ctx).forEach { out.add(it.trimEnd('/')) }
+        val current = runCatching { MwConfigStore.load(ctx).str("endpoint") }.getOrDefault("")
+        hostOf(current)?.let { h -> COMMON_PORTS.forEach { out.add("http://" + h + ":" + it) } }
+        val hosts = ArrayList<String>()
+        localSubnets().forEach { s -> listOf("2", "3", "100", "1").forEach { hosts.add(s + "." + it) } }
+        gatewayHost(ctx)?.let { hosts.add(it) }
+        hosts.forEach { h -> COMMON_PORTS.forEach { out.add("http://" + h + ":" + it) } }
+        return out.toList()
+    }
+
     fun tryModels(base: String, apiKey: String, log: MwLog): List<String>? {
         val url = base.trimEnd('/') + "/v1/models"
-        val out = StringBuilder()
-        val code = httpGet(url, apiKey, out)
+        val sink = StringBuilder()
+        val code = httpGet(url, apiKey, sink)
         if (code !in 200..299) {
             log.d("probe", url + " -> " + code)
             return null
         }
-        return parseModelIds(out.toString())
+        return parseModelIds(sink.toString())
     }
 
     fun parseModelIds(text: String): List<String> {
@@ -92,23 +105,40 @@ object EndpointProbe {
         return emptyList()
     }
 
-    private fun httpGet(url: String, apiKey: String, sink: StringBuilder): Int {
-        return runCatching {
-            val u = java.net.URL(url)
-            val conn = u.openConnection() as java.net.HttpURLConnection
-            conn.connectTimeout = 1200
-            conn.readTimeout = 2000
-            conn.requestMethod = "GET"
-            if (apiKey.isNotEmpty()) conn.setRequestProperty("Authorization", "Bearer " + apiKey)
-            val code = conn.responseCode
-            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
-            stream?.use { sink.append(it.readBytes().toString(Charsets.UTF_8)) }
-            conn.disconnect()
-            code
-        }.getOrDefault(-1)
+    private fun httpGet(url: String, apiKey: String, sink: StringBuilder): Int = runCatching {
+        val conn = java.net.URL(url).openConnection() as java.net.HttpURLConnection
+        conn.connectTimeout = 900
+        conn.readTimeout = 1500
+        conn.requestMethod = "GET"
+        if (apiKey.isNotEmpty()) conn.setRequestProperty("Authorization", "Bearer " + apiKey)
+        val code = conn.responseCode
+        val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+        stream?.use { sink.append(it.readBytes().toString(Charsets.UTF_8)) }
+        conn.disconnect()
+        code
+    }.getOrDefault(-1)
+
+    /** 并行扫 /24 的 8080 端口，收集所有会答 HTTP 的主机（最多 10 个）。 */
+    private fun sweepResponders(subnet: String, log: MwLog): List<String> {
+        val pool = java.util.concurrent.Executors.newFixedThreadPool(32)
+        val hits = java.util.Collections.synchronizedList(ArrayList<String>())
+        try {
+            (1..254).map { last ->
+                pool.submit {
+                    if (hits.size >= 10) return@submit
+                    val h = subnet + "." + last
+                    val code = httpCode("http://" + h + ":8080", "", log)
+                    if (code >= 100) { hits.add(h); log.d("probe", "答话 " + h + " http=" + code) }
+                }
+            }.forEach { runCatching { it.get(3, java.util.concurrent.TimeUnit.SECONDS) } }
+        } finally {
+            pool.shutdownNow()
+        }
+        return hits.toList()
     }
 
-    /** 本机所有非回环 IPv4 网段（含 EasyTier 的 tun，如 192.168.100.x）。 */
+    fun httpCode(base: String, apiKey: String, log: MwLog): Int = httpGet(base.trimEnd('/') + "/v1/models", apiKey, StringBuilder())
+
     private fun localSubnets(): List<String> {
         val out = LinkedHashSet<String>()
         runCatching {
@@ -125,67 +155,11 @@ object EndpointProbe {
         return out.toList()
     }
 
-    /** 并行扫一个 /24 的指定端口，第一个回 200 且能解析出模型名的就是它。 */
-    private fun sweepSubnet(subnet: String, port: Int, apiKey: String, log: MwLog): Pair<String, List<String>>? {
-        val pool = java.util.concurrent.Executors.newFixedThreadPool(24)
-        val stop = java.util.concurrent.atomic.AtomicBoolean(false)
-        val found = java.util.concurrent.atomic.AtomicReference<Pair<String, List<String>>?>(null)
-        val myIp = runCatching { localSubnets() }.getOrDefault(emptyList()).let { "" }
-        try {
-            val futures = (1..254).map { last ->
-                pool.submit {
-                    if (stop.get()) return@submit
-                    val h = subnet + "." + last
-                    if (h == myIp) return@submit
-                    val base = "http://" + h + ":" + port
-                    val models = tryModels(base, apiKey, log) ?: return@submit
-                    if (models.isNotEmpty() && stop.compareAndSet(false, true)) {
-                        log.i("probe", "扫到 " + base + " models=" + models.joinToString(","))
-                        found.set(base to models)
-                    }
-                }
-            }
-            futures.forEach { runCatching { it.get(4, java.util.concurrent.TimeUnit.SECONDS) } }
-        } finally {
-            pool.shutdownNow()
-        }
-        return found.get()
-    }
-
-    private fun localSubnetHosts(): List<String> {
-        val out = ArrayList<String>()
-        runCatching {
-            NetworkInterface.getNetworkInterfaces().toList().forEach { nif ->
-                if (!nif.isUp || nif.isLoopback) return@forEach
-                nif.inetAddresses.toList().forEach { a ->
-                    if (a is Inet4Address && !a.isLoopbackAddress) {
-                        val ip = a.hostAddress ?: return@forEach
-                        val prefix = ip.substringBeforeLast('.', "")
-                        if (prefix.startsWith("192.168.") || prefix.startsWith("10.") ||
-                            prefix.startsWith("172.16.") || prefix.startsWith("172.17.") ||
-                            prefix.startsWith("172.18.") || prefix.startsWith("172.19.")
-                        ) {
-                            for (last in listOf("1", "2", "3", "100")) out.add(prefix + "." + last)
-                        }
-                    }
-                }
-            }
-        }
-        return out
-    }
-
     private fun gatewayHost(ctx: Context): String? = runCatching {
         val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
-        val lp = cm.getLinkProperties(cm.activeNetwork) ?: return null
+        val lp = cm.getLinkProperties(cm.activeNetwork) ?: return@runCatching null
         lp.routes.firstOrNull { it.isDefaultRoute && it.gateway != null }?.gateway?.hostAddress
     }.getOrNull()
 
-    private fun hostOf(url: String): String? = runCatching {
-        java.net.URI(url).host
-    }.getOrNull()
-
-    private fun portOf(url: String): Int? = runCatching {
-        val p = java.net.URI(url).port
-        if (p > 0) p else null
-    }.getOrNull()
+    private fun hostOf(url: String): String? = runCatching { java.net.URI(url).host }.getOrNull()
 }

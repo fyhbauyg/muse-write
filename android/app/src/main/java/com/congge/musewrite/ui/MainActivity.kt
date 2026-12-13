@@ -200,7 +200,14 @@ class MainActivity : Activity() {
                 Channel.SU -> "su 就绪"
                 else -> "受限模式（仅无障碍）"
             }
-            text.text = label + " · " + status.detail
+            val shz = withContext(Dispatchers.IO) {
+                runCatching {
+                    val bm2 = BridgeManager.get(this@MainActivity)
+                    "ping=" + bm2.shizukuServiceRunning() + " granted=" + bm2.shizukuGranted() +
+                        " canReq=" + bm2.shizukuCanRequest()
+                }.getOrDefault("")
+            }
+            text.text = label + " · " + status.detail + if (status.channel == Channel.SHIZUKU) "" else "（" + shz + "）"
             text.setTextColor(if (status.channel == Channel.NONE) UiKit.WARN else UiKit.ACCENT)
         }
     }
