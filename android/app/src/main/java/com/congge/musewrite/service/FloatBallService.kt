@@ -603,6 +603,19 @@ class FloatBallService : Service() {
             }
         }
         if (context.isEmpty()) {
+            // 第三种来源：用户在设置里指定的文件（MT 这类自绘编辑器只能这样）
+            val uriStr = com.congge.musewrite.core.MwConfigStore.prefs(this).getString("context_file_uri", "").orEmpty()
+            if (uriStr.isNotBlank()) {
+                val fileText = runCatching {
+                    com.congge.musewrite.core.TextExtract.read(this, android.net.Uri.parse(uriStr))
+                }.getOrNull().orEmpty()
+                if (fileText.length >= 10) {
+                    context = com.congge.musewrite.core.ContextWindow.extract(fileText, fileText.length, cfg.contextChars)
+                    log.i("ui", "无障碍/剪贴板都拿不到，改用指定文件作法上文 len=" + context.length)
+                }
+            }
+        }
+        if (context.isEmpty()) {
             log.w("ui", "读上文失败 code=" + (if (read.ok) "MW-E160" else read.code))
             showError(if (read.ok) "MW-E160" else read.code)
             return

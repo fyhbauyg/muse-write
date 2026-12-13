@@ -46,6 +46,7 @@ class SettingsActivity : Activity() {
         const val REQ_IMPORT = 1002
         const val REQ_EXPORT_LOG = 1003
         const val REQ_STYLE = 1004
+        const val REQ_CTX_FILE = 1005
     }
 
 
@@ -202,6 +203,31 @@ class SettingsActivity : Activity() {
         logRow.addView(UiKit.button(this, "查看日志", false) { showLogsDialog() })
         root.addView(logRow)
         root.addView(UiKit.label(this, "点开后可在弹窗里导出，导出位置由你自己选。", 12f, UiKit.SUB))
+
+        root.addView(section("续写取材"))
+        val ctxRow = LinearLayout(this)
+        ctxRow.orientation = LinearLayout.HORIZONTAL
+        ctxRow.addView(UiKit.button(this, "选一个文件当上文", false) {
+            runCatching {
+                val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                    type = "*/*"
+                    putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("text/*", "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "application/octet-stream"))
+                }
+                startActivityForResult(intent, REQ_CTX_FILE)
+            }.onFailure { toast("打不开文件选择器：" + (it.message ?: "")) }
+        })
+        ctxRow.addView(UiKit.spacer(this, 8f))
+        ctxRow.addView(UiKit.button(this, "清除", false) {
+            MwConfigStore.prefs(this).edit().remove("context_file_uri").apply()
+            toast("已清除，改回自动读取无障碍/剪贴板")
+        })
+        root.addView(ctxRow)
+        val cur = MwConfigStore.prefs(this).getString("context_file_uri", "").orEmpty()
+        root.addView(UiKit.label(this,
+            if (cur.isBlank()) "当前：自动（无障碍读不到时试剪贴板）" else "当前：文件 " + cur.takeLast(40),
+            12f, UiKit.SUB))
+        root.addView(UiKit.label(this, "编辑器（如 MT 文本编辑器）不把正文暴露给无障碍时，指定这个 txt/docx，续写就取它末尾当上文。", 12f, UiKit.SUB))
 
         root.addView(section("关于"))
         val ver = com.congge.musewrite.core.UpdateChecker.currentVersion(this)
@@ -587,6 +613,15 @@ class SettingsActivity : Activity() {
                 runCatching { MwConfigStore.exportToUri(this, uri, next) }
                     .onSuccess { toast("已导出到所选位置") }
                     .onFailure { toast("导出失败：" + (it.message ?: it.javaClass.simpleName)) }
+            }
+            REQ_CTX_FILE -> {
+                runCatching {
+                    contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                MwConfigStore.prefs(this).edit().putString("context_file_uri", uri.toString()).apply()
+                val name = com.congge.musewrite.core.TextExtract.displayName(this, uri)
+                toast("已设为上文来源：" + (if (name.isBlank()) "所选文件" else name))
+                recreate()
             }
             REQ_STYLE -> {
                 val text = runCatching {
