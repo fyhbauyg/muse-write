@@ -41,6 +41,12 @@ import kotlinx.coroutines.withContext
 /** 图形化设置页（不变量 I5：不让用户写 JSON）。字段名与 CONTRACT §1 一字不差。 */
 class SettingsActivity : Activity() {
 
+    private companion object {
+        const val REQ_EXPORT = 1001
+        const val REQ_IMPORT = 1002
+    }
+
+
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private lateinit var cfg: MwConfig
     private val edits = LinkedHashMap<String, EditText>()
@@ -107,7 +113,8 @@ class SettingsActivity : Activity() {
         root.addView(modelRow)
         // 密钥只有一个来源：这里填的那个。填了就发，空着就不发 Authorization。
         editField(root, "api_key", "密钥 api_key", "留空表示不用", false, password = true)
-        switchField(root, "allow_insecure_http", "允许非环回 http://")
+        switchField(root, "allow_insecure_http", "允许明文 http:// 连接（不只是本机）")
+        root.addView(UiKit.label(this, "说明：默认只放行 127.0.0.1 这类本机地址；模型服务在局域网其它机器上（例如 192.168.x.x）时需要打开这一项。", 12f, UiKit.SUB))
 
         // 生成
         root.addView(section("生成"))
@@ -525,27 +532,51 @@ class SettingsActivity : Activity() {
 
     private fun exportConfig() {
         val next = cfg.copyOf()
-        collect(next)
-        runCatching { MwConfigStore.exportJson(this, next) }
-            .onSuccess { toast("已导出到 " + it.absolutePath) }
-            .onFailure { toast("导出失败：" + (it.message ?: "")) }
+        runCatching { collect(next) }
+        runCatching {
+            val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                addCategory(Intent.CATEGORY_OPENABLE)
+                type = "application/json"
+                putExtra(Intent.EXTRA_TITLE, "musewrite-config.json")
+            }
+            startActivityForResult(intent, REQ_EXPORT)
+        }.onFailure { toast("打不开保存对话框：" + (it.message ?: "")) }
     }
 
     private fun importConfig() {
-        val file = MwConfigStore.exportFile(this)
-        if (!file.exists()) {
-            toast("没有找到 " + file.absolutePath)
-            return
-        }
-        runCatching { MwConfigStore.importJson(this, file) }
-            .onSuccess { pair ->
-                MwConfigStore.save(this, pair.first)
-                cfg = pair.first
-                bindValues()
-                val unknown = if (pair.second.isEmpty()) "" else "（忽略未知字段 " + pair.second.size + " 个）"
-                toast("已导入" + unknown)
+        runCatching {
+            val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                addCategory(Intent.CATEGORY_OPENABLE)
+                type = "*/*"
             }
-            .onFailure { toast("导入失败：" + (it.message ?: "")) }
+            startActivityForResult(intent, REQ_IMPORT)
+        }.onFailure { toast("打不开文件选择器：" + (it.message ?: "")) }
+    }
+
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (resultCode != RESULT_OK) return
+        val uri = data?.data ?: return
+        when (requestCode) {
+            REQ_EXPORT -> {
+                val next = cfg.copyOf()
+                runCatching { collect(next) }
+                runCatching { MwConfigStore.exportToUri(this, uri, next) }
+                    .onSuccess { toast("已导出到所选位置") }
+                    .onFailure { toast("导出失败：" + (it.message ?: it.javaClass.simpleName)) }
+            }
+            REQ_IMPORT -> {
+                runCatching { MwConfigStore.importFromUri(this, uri) }
+                    .onSuccess { pair ->
+                        MwConfigStore.save(this, pair.first)
+                        cfg = pair.first
+                        bindValues()
+                        val unknown = if (pair.second.isEmpty()) "" else "（忽略未知字段 " + pair.second.size + " 个）"
+                        toast("已导入" + unknown)
+                    }
+                    .onFailure { e -> toast("导入失败：" + (e.message ?: e.javaClass.simpleName)) }
+            }
+        }
     }
 
     private fun probeBridge() {

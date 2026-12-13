@@ -113,7 +113,7 @@ class MwConfig(val values: MutableMap<String, Any> = LinkedHashMap()) {
                     continue
                 }
                 val v = o.opt(k)
-                if (v != null && v != JSONObject.NULL) cfg.put(k, v)
+                if (v != null && v != JSONObject.NULL) cfg.put(k, MwConfigStore.coerce(DEFAULTS.getValue(k), v))
             }
             return cfg to unknown
         }
@@ -125,17 +125,39 @@ object MwConfigStore {
 
     fun prefs(ctx: Context) = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
+    /** 按默认值的类型强转；SharedPreferences 里存错类型（导入过别人的配置）也不会抛。 */
+    fun coerce(d: Any, raw: Any?): Any {
+        if (raw == null) return d
+        return when (d) {
+            is Boolean -> when (raw) {
+                is Boolean -> raw
+                is String -> raw.equals("true", true) || raw == "1"
+                is Number -> raw.toInt() != 0
+                else -> d
+            }
+            is Int -> when (raw) {
+                is Int -> raw
+                is Number -> raw.toInt()
+                is String -> raw.trim().toIntOrNull() ?: (raw.trim().toFloatOrNull()?.toInt() ?: d)
+                is Boolean -> if (raw) 1 else 0
+                else -> d
+            }
+            is Float -> when (raw) {
+                is Float -> raw
+                is Number -> raw.toFloat()
+                is String -> raw.trim().toFloatOrNull() ?: d
+                else -> d
+            }
+            else -> raw.toString()
+        }
+    }
+
     fun load(ctx: Context): MwConfig {
         val p = prefs(ctx)
+        val all = runCatching { p.all }.getOrDefault(emptyMap())
         val cfg = MwConfig()
         for ((k, d) in MwConfig.DEFAULTS) {
-            val v: Any = when (d) {
-                is Boolean -> p.getBoolean(k, d)
-                is Int -> p.getInt(k, d)
-                is Float -> p.getFloat(k, d)
-                else -> p.getString(k, d.toString()) ?: d.toString()
-            }
-            cfg.put(k, v)
+            cfg.put(k, coerce(d, all[k]))
         }
         return cfg
     }
@@ -143,12 +165,15 @@ object MwConfigStore {
     fun save(ctx: Context, cfg: MwConfig) {
         val e = prefs(ctx).edit()
         for ((k, v) in cfg.values) {
-            when (v) {
-                is Boolean -> e.putBoolean(k, v)
-                is Int -> e.putInt(k, v)
-                is Float -> e.putFloat(k, v)
-                is Long -> e.putLong(k, v)
-                else -> e.putString(k, v.toString())
+            // 一律按默认值声明的类型落盘，避免出现「温度存成字符串」这类脏数据
+            val d = MwConfig.DEFAULTS[k]
+            val coerced = if (d != null) coerce(d, v) else v
+            when (coerced) {
+                is Boolean -> e.putBoolean(k, coerced)
+                is Int -> e.putInt(k, coerced)
+                is Float -> e.putFloat(k, coerced)
+                is Long -> e.putLong(k, coerced)
+                else -> e.putString(k, coerced.toString())
             }
         }
         e.apply()
@@ -164,6 +189,22 @@ object MwConfigStore {
         val f = File(dir, "config.json")
         f.writeText(cfg.toJson().toString(2), Charsets.UTF_8)
         return f
+    }
+
+    /** 导出到用户自选的 Uri（SAF，不需要存储权限）。 */
+    fun exportToUri(ctx: Context, uri: android.net.Uri, cfg: MwConfig) {
+        val out = ctx.contentResolver.openOutputStream(uri) ?: throw IllegalStateException("打不开目标文件")
+        out.use { it.write(cfg.toJson().toString(2).toByteArray(Charsets.UTF_8)) }
+    }
+
+    /** 从用户自选的 Uri 读入（SAF）。 */
+    fun importFromUri(ctx: Context, uri: android.net.Uri): Pair<MwConfig, List<String>> {
+        val text = ctx.contentResolver.openInputStream(uri)?.use {
+            it.readBytes().toString(Charsets.UTF_8)
+        } ?: throw IllegalStateException("读不到文件")
+        val clean = text.removePrefix("\uFEFF").trim()
+        if (clean.isEmpty()) throw IllegalStateException("文件是空的")
+        return MwConfig.fromJson(JSONObject(clean))
     }
 
     fun importJson(ctx: Context, file: File): Pair<MwConfig, List<String>> {

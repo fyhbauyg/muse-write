@@ -21,11 +21,11 @@ android {
     compileSdk = 36
 
     defaultConfig {
-        applicationId = "com.congge.musewrite"
+        applicationId = "com.wiwi.musewrite"
         minSdk = 26
         targetSdk = 34
-        versionCode = 11
-        versionName = "1.0.10"
+        versionCode = 24
+        versionName = "1.0.22"
         vectorDrawables.useSupportLibrary = false
     }
 
