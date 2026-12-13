@@ -165,6 +165,16 @@ class SettingsActivity : Activity() {
         io.addView(UiKit.button(this, "导入配置", false) { importConfig() })
         root.addView(io)
 
+        root.addView(section("关于"))
+        val ver = com.congge.musewrite.core.UpdateChecker.currentVersion(this)
+        val verRow = LinearLayout(this)
+        verRow.orientation = LinearLayout.HORIZONTAL
+        verRow.gravity = Gravity.CENTER_VERTICAL
+        verRow.addView(UiKit.label(this, "版本 " + ver, 13f, UiKit.SUB), LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        verRow.addView(UiKit.button(this, "检查更新", false) { checkUpdateNow() })
+        root.addView(verRow)
+        root.addView(UiKit.label(this, "只提示新版本，不会自动下载或安装。", 12f, UiKit.SUB))
+
         val foot = UiKit.label(this, "配置字段与 PC 端完全同名，导出的 config.json 可直接互拷。", 12f, UiKit.SUB)
         foot.setPadding(0, UiKit.dp(this, 12f), 0, UiKit.dp(this, 24f))
         root.addView(foot)
@@ -376,6 +386,28 @@ class SettingsActivity : Activity() {
     }
 
     /** 只做一件事：拿当前地址打一次 /v1/models，把真实结果说出来，排障用。 */
+    private fun checkUpdateNow() {
+        val next = cfg.copyOf()
+        scope.launch {
+            toast("正在检查…")
+            val info = withContext(Dispatchers.IO) {
+                runCatching { com.congge.musewrite.core.UpdateChecker.check(this@SettingsActivity, MwLog(this@SettingsActivity, next)) }.getOrNull()
+            }
+            if (info == null) {
+                toast("已是最新版本（" + com.congge.musewrite.core.UpdateChecker.currentVersion(this@SettingsActivity) + "）")
+                return@launch
+            }
+            AlertDialog.Builder(this@SettingsActivity)
+                .setTitle("有新版本 v" + info.version)
+                .setMessage(info.notes)
+                .setPositiveButton("去下载") { _, _ ->
+                    runCatching { startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(info.pageUrl))) }
+                }
+                .setNegativeButton("关闭", null)
+                .show()
+        }
+    }
+
     private fun testModelsEndpoint() {
         val next = cfg.copyOf()
         collect(next)

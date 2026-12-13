@@ -48,6 +48,7 @@ class MainActivity : Activity() {
         cfg = MwConfigStore.load(this)
         setContentView(buildUi())
         autoAskShizukuOnce()
+        maybeCheckUpdate()
         askNotificationPermission()
         // 单文件安装即可用：有 WRITE_SECURE_SETTINGS 时自己打开无障碍；没有就保持「去开启」手动路径
         runCatching {
@@ -233,6 +234,30 @@ class MainActivity : Activity() {
             val intent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:" + Uri.encode("*#*#784784#*#*")))
             startActivity(intent)
         }.onFailure { toast("拨号盘打不开，请手动输入 *#*#784784#*#*") }
+    }
+
+    /** 在线更新：只提示，不自动下载/安装；用户点「去下载」才开浏览器。 */
+    private fun maybeCheckUpdate() {
+        if (!com.congge.musewrite.core.UpdateChecker.shouldCheckNow(this, false)) return
+        scope.launch {
+            val log = com.congge.musewrite.core.MwLog(this@MainActivity, cfg)
+            val info = withContext(Dispatchers.IO) {
+                runCatching { com.congge.musewrite.core.UpdateChecker.check(this@MainActivity, log) }.getOrNull()
+            } ?: return@launch
+            val cur = com.congge.musewrite.core.UpdateChecker.currentVersion(this@MainActivity)
+            android.app.AlertDialog.Builder(this@MainActivity)
+                .setTitle("有新版本 v" + info.version)
+                .setMessage("当前 v" + cur + "\n\n" + info.notes)
+                .setPositiveButton("去下载") { _, _ ->
+                    runCatching {
+                        startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(info.pageUrl)))
+                    }
+                }
+                .setNegativeButton("以后再说") { _, _ ->
+                    com.congge.musewrite.core.UpdateChecker.snooze(this@MainActivity, 3)
+                }
+                .show()
+        }
     }
 
     /** 日志：先预览最近内容，再决定要不要导出到「下载」目录。 */
