@@ -1,0 +1,174 @@
+{
+  "schema_version": 1,
+  "note": "错误码唯一真源；PC 与 Android 均从本文件生成常量。message 为可直接展示给用户的中文短句，next 为下一步操作提示。retryable 表示同一操作可原样重试。",
+  "errors": [
+    {
+      "code": "MW-E000",
+      "status": 0,
+      "retryable": false,
+      "zh": "操作已取消。",
+      "next": ""
+    },
+    {
+      "code": "MW-E100",
+      "status": 0,
+      "retryable": false,
+      "zh": "配置不完整，请先填写接口地址和模型名。",
+      "next": "打开设置页补齐 endpoint 与 model。"
+    },
+    {
+      "code": "MW-E101",
+      "status": 0,
+      "retryable": true,
+      "zh": "连不上模型服务（{{endpoint}}）。",
+      "next": "确认本地 llama.cpp/代理已启动，端口没写错。"
+    },
+    {
+      "code": "MW-E102",
+      "status": 401,
+      "retryable": false,
+      "zh": "密钥被拒绝，服务端返回 401。",
+      "next": "检查 api_key 或 MUSEWRITE_API_KEY 是否正确。"
+    },
+    {
+      "code": "MW-E103",
+      "status": 403,
+      "retryable": false,
+      "zh": "没有权限访问该模型。",
+      "next": "确认此 key 可用该 model，或换一个模型名。"
+    },
+    {
+      "code": "MW-E104",
+      "status": 404,
+      "retryable": false,
+      "zh": "接口路径不存在，请确认 endpoint 是完整的 /v1/chat/completions。",
+      "next": "在设置页用“测试连接”重试。"
+    },
+    {
+      "code": "MW-E105",
+      "status": 0,
+      "retryable": false,
+      "zh": "配置里的接口地址不是合法 URL。",
+      "next": "示例：http://127.0.0.1:8080/v1/chat/completions"
+    },
+    {
+      "code": "MW-E110",
+      "status": 0,
+      "retryable": true,
+      "zh": "模型响应超时（{{timeout}} 秒）。",
+      "next": "调大超时，或换更快的模型/更短的上文。"
+    },
+    {
+      "code": "MW-E111",
+      "status": 429,
+      "retryable": true,
+      "zh": "请求太频繁，被限流了。",
+      "next": "等几秒再点一次。"
+    },
+    {
+      "code": "MW-E112",
+      "status": 5,
+      "retryable": true,
+      "zh": "模型服务内部错误。",
+      "next": "稍后重试，或查看服务端日志。"
+    },
+    {
+      "code": "MW-E120",
+      "status": 0,
+      "retryable": true,
+      "zh": "模型返回的内容不是 JSON 数组。",
+      "next": "已自动重试；若持续出现，降低 temperature 或换模型。"
+    },
+    {
+      "code": "MW-E121",
+      "status": 0,
+      "retryable": true,
+      "zh": "只拿到 {{got}} 条可用候选，不足 3 条。",
+      "next": "再点一次生成，或缩短上文。"
+    },
+    {
+      "code": "MW-E122",
+      "status": 0,
+      "retryable": false,
+      "zh": "模型返回的候选全部重复。",
+      "next": "提高 temperature 或换个风格预设。"
+    },
+    {
+      "code": "MW-E130",
+      "status": 0,
+      "retryable": true,
+      "zh": "剪贴板被其他程序占用。",
+      "next": "关掉占用剪贴板的窗口后重试。"
+    },
+    {
+      "code": "MW-E131",
+      "status": 0,
+      "retryable": true,
+      "zh": "粘贴没有生效。",
+      "next": "已把候选放进剪贴板，手动 Ctrl+V。"
+    },
+    {
+      "code": "MW-E132",
+      "status": 0,
+      "retryable": true,
+      "zh": "找不到刚才的输入窗口。",
+      "next": "点回编辑窗口后重新生成。"
+    },
+    {
+      "code": "MW-E140",
+      "status": 0,
+      "retryable": false,
+      "zh": "无障碍服务未开启，读不到输入框内容。",
+      "next": "到系统设置 → 无障碍 → 灵感续 打开开关。"
+    },
+    {
+      "code": "MW-E141",
+      "status": 0,
+      "retryable": false,
+      "zh": "当前页面没有可编辑的输入框。",
+      "next": "先把光标点进要续写的地方。"
+    },
+    {
+      "code": "MW-E142",
+      "status": 0,
+      "retryable": true,
+      "zh": "输入框拒绝写入，已改为复制到剪贴板。",
+      "next": "长按输入框 → 粘贴。"
+    },
+    {
+      "code": "MW-E150",
+      "status": 0,
+      "retryable": false,
+      "zh": "特权通道不可用（Shizuku 与 su 都没有响应）。",
+      "next": "启动 Sui/Shizuku 并授权，或在 Magisk 里允许 su。"
+    },
+    {
+      "code": "MW-E151",
+      "status": 0,
+      "retryable": false,
+      "zh": "Shizuku 未授权给灵感续。",
+      "next": "打开 Shizuku → 授权管理 → 允许 灵感续。"
+    },
+    {
+      "code": "MW-E160",
+      "status": 0,
+      "retryable": false,
+      "zh": "光标前面没有文字，无法续写。",
+      "next": "先写一两句，或把光标放到已有段落末尾。"
+    },
+    {
+      "code": "MW-E170",
+      "status": 0,
+      "retryable": false,
+      "zh": "热键被其他程序占用。",
+      "next": "在设置里换一个组合键。"
+    },
+    {
+      "code": "MW-E999",
+      "status": 0,
+      "retryable": true,
+      "zh": "出了点问题：{{detail}}",
+      "next": "重试一次；仍失败请导出日志。"
+    }
+  ]
+}

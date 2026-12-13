@@ -1,0 +1,225 @@
+package com.congge.musewrite.ui
+
+import android.Manifest
+import android.app.Activity
+import android.app.NotificationManager
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.provider.Settings
+import android.view.Gravity
+import android.view.View
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+import android.widget.Toast
+import com.congge.musewrite.core.ConfigValidator
+import com.congge.musewrite.core.MwConfig
+import com.congge.musewrite.core.MwConfigStore
+import com.congge.musewrite.core.MwErrors
+import com.congge.musewrite.priv.BridgeManager
+import com.congge.musewrite.service.FloatBallService
+import com.congge.musewrite.service.ReaderService
+import com.congge.musewrite.contract.Channel
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+/** 首页：权限状态 + 一键启动悬浮球 + 去授权。全中文图形化（不变量 I5）。 */
+class MainActivity : Activity() {
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private lateinit var cfg: MwConfig
+    private lateinit var statusBox: LinearLayout
+    private var privText: TextView? = null
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        cfg = MwConfigStore.load(this)
+        setContentView(buildUi())
+        askNotificationPermission()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        refresh()
+    }
+
+    override fun onDestroy() {
+        scope.cancel()
+        super.onDestroy()
+    }
+
+    private fun buildUi(): View {
+        val scroll = ScrollView(this)
+        val root = LinearLayout(this)
+        root.orientation = LinearLayout.VERTICAL
+        val pad = UiKit.dp(this, 18f)
+        root.setPadding(pad, pad, pad, pad)
+        scroll.addView(root)
+
+        val title = UiKit.label(this, "灵感续", 24f, UiKit.INK)
+        title.setTypeface(null, android.graphics.Typeface.BOLD)
+        root.addView(title)
+        val sub = UiKit.label(this, "点悬浮球，出三句候选，点一句写回输入框", 13f, UiKit.SUB)
+        sub.setPadding(0, UiKit.dp(this, 4f), 0, UiKit.dp(this, 14f))
+        root.addView(sub)
+
+        statusBox = LinearLayout(this)
+        statusBox.orientation = LinearLayout.VERTICAL
+        root.addView(statusBox)
+
+        root.addView(sectionTitle("操作"))
+        val actions = LinearLayout(this)
+        actions.orientation = LinearLayout.HORIZONTAL
+        actions.addView(UiKit.button(this, "启动悬浮球", true) {
+            if (!Settings.canDrawOverlays(this)) {
+                toast("先允许「显示在其他应用上层」")
+                openOverlaySettings()
+            } else {
+                FloatBallService.start(this)
+                toast("悬浮球已启动")
+            }
+        })
+        actions.addView(UiKit.spacer(this, 8f))
+        actions.addView(UiKit.button(this, "停止悬浮球", false) {
+            FloatBallService.stop(this)
+            toast("已停止")
+        })
+        root.addView(actions)
+
+        val actions2 = LinearLayout(this)
+        actions2.orientation = LinearLayout.HORIZONTAL
+        actions2.setPadding(0, UiKit.dp(this, 8f), 0, 0)
+        actions2.addView(UiKit.button(this, "立即生成三条", false) {
+            if (!ReaderService.isConnected()) {
+                toast(MwErrors.zh("MW-E140"))
+                openAccessibilitySettings()
+            } else {
+                FloatBallService.send(this, FloatBallService.ACTION_GENERATE)
+            }
+        })
+        actions2.addView(UiKit.spacer(this, 8f))
+        actions2.addView(UiKit.button(this, "设置", false) {
+            startActivity(Intent(this, SettingsActivity::class.java))
+        })
+        root.addView(actions2)
+
+        root.addView(sectionTitle("说明"))
+        val help = UiKit.label(
+            this,
+            "· 无障碍服务负责读光标前上文、把选中的候选写回输入框。\n" +
+                "· 特权通道（Shizuku/Sui 或 su）只用于重启无障碍、keyevent 这类辅助，不参与中文回填。\n" +
+                "· Sui 授权：拨号盘输入 *#*#784784#*#* 打开 Sui 管理界面，给「灵感续」允许 root。",
+            12f,
+            UiKit.SUB,
+        )
+        help.setLineSpacing(UiKit.dp(this, 3f).toFloat(), 1f)
+        root.addView(help)
+        return scroll
+    }
+
+    private fun sectionTitle(text: String): TextView {
+        val t = UiKit.label(this, text, 14f, UiKit.ACCENT)
+        t.setPadding(0, UiKit.dp(this, 16f), 0, UiKit.dp(this, 6f))
+        return t
+    }
+
+    private fun refresh() {
+        cfg = MwConfigStore.load(this)
+        statusBox.removeAllViews()
+        statusBox.addView(statusRow("无障碍服务", if (ReaderService.isConnected()) "已开启" else "未开启",
+            if (ReaderService.isConnected()) null else "去开启") { openAccessibilitySettings() })
+        statusBox.addView(statusRow("悬浮窗权限", if (Settings.canDrawOverlays(this)) "已允许" else "未允许",
+            if (Settings.canDrawOverlays(this)) null else "去允许") { openOverlaySettings() })
+        val notifOn = (getSystemService(NOTIFICATION_SERVICE) as NotificationManager).areNotificationsEnabled()
+        statusBox.addView(statusRow("通知权限", if (notifOn) "已允许" else "已关闭", null) { })
+        val cfgError = ConfigValidator.validate(cfg)
+        statusBox.addView(statusRow("配置检查", if (cfgError == null) "接口地址与模型名已填写" else MwErrors.zh(cfgError),
+            if (cfgError == null) null else "去设置") { startActivity(Intent(this, SettingsActivity::class.java)) })
+
+        val row = LinearLayout(this)
+        row.orientation = LinearLayout.HORIZONTAL
+        row.gravity = Gravity.CENTER_VERTICAL
+        row.setPadding(0, UiKit.dp(this, 6f), 0, 0)
+        val label = UiKit.label(this, "特权通道", 13f, UiKit.SUB)
+        row.addView(label, LinearLayout.LayoutParams(UiKit.dp(this, 84f), LinearLayout.LayoutParams.WRAP_CONTENT))
+        val value = UiKit.label(this, "检测中…", 13f, UiKit.INK)
+        row.addView(value, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        privText = value
+        row.addView(UiKit.button(this, "重新探测", false) { probeBridge() })
+        row.addView(UiKit.spacer(this, 6f))
+        row.addView(UiKit.button(this, "去授权", false) { grantPrivilege() })
+        statusBox.addView(row)
+        probeBridge()
+    }
+
+    private fun statusRow(title: String, value: String, action: String?, onAction: () -> Unit): View {
+        val row = LinearLayout(this)
+        row.orientation = LinearLayout.HORIZONTAL
+        row.gravity = Gravity.CENTER_VERTICAL
+        row.setPadding(0, UiKit.dp(this, 6f), 0, 0)
+        val t = UiKit.label(this, title, 13f, UiKit.SUB)
+        row.addView(t, LinearLayout.LayoutParams(UiKit.dp(this, 84f), LinearLayout.LayoutParams.WRAP_CONTENT))
+        val ok = value.contains("已") || value.contains("填写")
+        val v = UiKit.label(this, value, 13f, if (ok) UiKit.ACCENT else UiKit.WARN)
+        row.addView(v, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        if (action != null) row.addView(UiKit.button(this, action, false) { onAction() })
+        return row
+    }
+
+    private fun probeBridge() {
+        val text = privText ?: return
+        scope.launch {
+            val status = withContext(Dispatchers.IO) { BridgeManager.get(this@MainActivity).probe(force = true) }
+            val label = when (status.channel) {
+                Channel.SHIZUKU -> "Sui(Shizuku) 就绪"
+                Channel.SU -> "su 就绪"
+                else -> "受限模式（仅无障碍）"
+            }
+            text.text = label + " · " + status.detail
+            text.setTextColor(if (status.channel == Channel.NONE) UiKit.WARN else UiKit.ACCENT)
+        }
+    }
+
+    private fun grantPrivilege() {
+        val bm = BridgeManager.get(this)
+        if (bm.shizukuCanRequest()) {
+            bm.requestShizukuPermission()
+            toast("如弹出 Shizuku 授权框，请点允许")
+            return
+        }
+        if (bm.shizukuServiceRunning() && !bm.shizukuGranted()) {
+            toast("Sui 管理界面：给「灵感续」允许 root")
+        }
+        runCatching {
+            val intent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:" + Uri.encode("*#*#784784#*#*")))
+            startActivity(intent)
+        }.onFailure { toast("拨号盘打不开，请手动输入 *#*#784784#*#*") }
+    }
+
+    private fun openAccessibilitySettings() {
+        runCatching { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+    }
+
+    private fun openOverlaySettings() {
+        runCatching {
+            startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:" + packageName)))
+        }
+    }
+
+    private fun askNotificationPermission() {
+        if (Build.VERSION.SDK_INT >= 33 &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            runCatching { requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 12) }
+        }
+    }
+
+    private fun toast(msg: String) = Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+}

@@ -1,0 +1,17 @@
+{
+  "name": "musewrite-pc",
+  "version": "0.1.0",
+  "private": true,
+  "description": "灵感续（MuseWrite）PC 端：全局热键 + 悬浮窗 + 剪贴板回填",
+  "type": "module",
+  "scripts": {
+    "sync": "node ../shared/scripts/sync_prompt.mjs",
+    "verify": "node ../tools/verify_contract.mjs",
+    "prebuild": "node ../shared/scripts/sync_prompt.mjs"
+  },
+  "musewrite": {
+    "contract": "../spec/CONTRACT.md",
+    "sharedPrompt": "resources/prompt/continue_v1.txt",
+    "configDir": "%APPDATA%/MuseWrite"
+  }
+}

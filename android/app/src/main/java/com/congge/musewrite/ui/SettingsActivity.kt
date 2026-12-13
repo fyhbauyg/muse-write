@@ -1,0 +1,440 @@
+package com.congge.musewrite.ui
+
+import android.app.Activity
+import android.app.AlertDialog
+import android.content.Intent
+import android.graphics.Color
+import android.os.Bundle
+import android.provider.Settings
+import android.text.InputType
+import android.util.TypedValue
+import android.view.Gravity
+import android.view.View
+import android.widget.ArrayAdapter
+import android.widget.EditText
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.SeekBar
+import android.widget.Spinner
+import android.widget.Switch
+import android.widget.TextView
+import android.widget.Toast
+import com.congge.musewrite.contract.Channel
+import com.congge.musewrite.core.ConfigValidator
+import com.congge.musewrite.core.HttpLlmClient
+import com.congge.musewrite.core.MwConfig
+import com.congge.musewrite.core.MwConfigStore
+import com.congge.musewrite.core.MwErrors
+import com.congge.musewrite.core.MwLog
+import com.congge.musewrite.core.PromptPack
+import com.congge.musewrite.priv.BridgeManager
+import com.congge.musewrite.service.ReaderService
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+/** 图形化设置页（不变量 I5：不让用户写 JSON）。字段名与 CONTRACT §1 一字不差。 */
+class SettingsActivity : Activity() {
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private lateinit var cfg: MwConfig
+    private val edits = LinkedHashMap<String, EditText>()
+    private val switches = LinkedHashMap<String, Switch>()
+    private val spinners = LinkedHashMap<String, Spinner>()
+
+    private lateinit var styleValues: List<String>
+    private lateinit var styleLabels: List<String>
+    private var privStatus: TextView? = null
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        cfg = MwConfigStore.load(this)
+        val pack = PromptPack.load(this)
+        styleValues = pack.styleNames()
+        styleLabels = styleValues.map { pack.styleLabel(it) }
+        setContentView(buildUi())
+        bindValues()
+    }
+
+    override fun onDestroy() {
+        scope.cancel()
+        super.onDestroy()
+    }
+
+    private fun buildUi(): View {
+        val scroll = ScrollView(this)
+        val root = LinearLayout(this)
+        root.orientation = LinearLayout.VERTICAL
+        val pad = UiKit.dp(this, 18f)
+        root.setPadding(pad, pad, pad, pad)
+        scroll.addView(root)
+
+        val title = UiKit.label(this, "设置", 22f, UiKit.INK)
+        title.setTypeface(null, android.graphics.Typeface.BOLD)
+        root.addView(title)
+
+        // 状态区
+        root.addView(section("状态"))
+        privStatus = UiKit.label(this, "特权通道：检测中…", 13f, UiKit.SUB)
+        root.addView(privStatus)
+        val statusActions = LinearLayout(this)
+        statusActions.orientation = LinearLayout.HORIZONTAL
+        statusActions.setPadding(0, UiKit.dp(this, 6f), 0, 0)
+        statusActions.addView(UiKit.button(this, "重新探测通道", false) { probeBridge() })
+        statusActions.addView(UiKit.spacer(this, 8f))
+        statusActions.addView(UiKit.button(this, "去授权（Sui）", false) { dialSui() })
+        statusActions.addView(UiKit.spacer(this, 8f))
+        statusActions.addView(UiKit.button(this, "无障碍设置", false) {
+            runCatching { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+        })
+        root.addView(statusActions)
+
+        // 连接
+        root.addView(section("连接"))
+        editField(root, "endpoint", "接口地址 endpoint", "http://127.0.0.1:8080/v1/chat/completions", false)
+        val modelRow = LinearLayout(this)
+        modelRow.orientation = LinearLayout.HORIZONTAL
+        modelRow.gravity = Gravity.CENTER_VERTICAL
+        val modelInput = editField(modelRow, "model", "模型名 model", "Qwen3.5", false, weight = true)
+        modelRow.addView(UiKit.spacer(this, 8f))
+        modelRow.addView(UiKit.button(this, "拉取列表", false) { fetchModels() })
+        root.addView(modelRow)
+        editField(root, "api_key", "密钥 api_key（仅来源=config 时生效）", "留空表示不用", false, password = true)
+        spinnerField(root, "api_key_source", "密钥来源 api_key_source",
+            listOf("config", "env", "none"), listOf("配置文件里的 api_key", "环境变量", "不发送 Authorization"))
+        editField(root, "api_key_env", "环境变量名 api_key_env", "MUSEWRITE_API_KEY", false)
+        switchField(root, "allow_insecure_http", "允许非环回 http://")
+
+        // 生成
+        root.addView(section("生成"))
+        seekField(root, "temperature", "温度 temperature", 0, 200, 100f, "%.2f")
+        seekField(root, "top_p", "核采样 top_p", 5, 100, 100f, "%.2f")
+        seekField(root, "max_tokens", "单次上限 max_tokens", 32, 2048, 1f, "%.0f")
+        seekField(root, "context_chars", "上文长度 context_chars", 100, 4000, 1f, "%.0f")
+        spinnerField(root, "style_preset", "风格预设 style_preset", styleValues, styleLabels)
+        editField(root, "system_extra", "个人偏好 system_extra（≤200 字，中文）", "例如：句子再冷一点", false)
+        seekField(root, "min_chars", "候选最短 min_chars", 4, 200, 1f, "%.0f")
+        seekField(root, "max_chars", "候选最长 max_chars", 20, 600, 1f, "%.0f")
+        switchField(root, "dedupe", "候选去重 dedupe")
+        val readOnly = UiKit.label(this, "候选条数 candidate_count = 3（只读，契约不变量 I1）", 12f, UiKit.SUB)
+        readOnly.setPadding(0, UiKit.dp(this, 2f), 0, 0)
+        root.addView(readOnly)
+
+        // 回填
+        root.addView(section("回填"))
+        switchField(root, "insert_append_at_cursor", "插在光标处（关掉 = 追加到文末）")
+        val modeInfo = UiKit.label(this, "回填方式 insert_mode = accessibility_set_text（失败自动退剪贴板 + 长按粘贴）", 12f, UiKit.SUB)
+        root.addView(modeInfo)
+
+        // 触发
+        root.addView(section("触发"))
+        switchField(root, "float_ball_enabled", "启用悬浮球 float_ball_enabled")
+        spinnerField(root, "float_ball_tap_action", "点按悬浮球", listOf("generate", "panel"), listOf("直接生成三条", "只展开面板"))
+        spinnerField(root, "float_ball_long_press_action", "长按悬浮球",
+            listOf("custom_prompt", "style_picker"), listOf("弹自定义提示", "只换风格"))
+        switchField(root, "notification_enabled", "常驻通知栏按钮 notification_enabled")
+
+        // 日志
+        root.addView(section("日志"))
+        switchField(root, "log_enabled", "启用日志 log_enabled")
+        spinnerField(root, "log_level", "日志级别 log_level",
+            listOf("error", "warn", "info", "debug"), listOf("error", "warn", "info", "debug"))
+        seekField(root, "log_keep_days", "保留天数 log_keep_days", 1, 90, 1f, "%.0f")
+        switchField(root, "log_context", "记录上文片段 log_context（默认关）")
+
+        // 底部按钮
+        val save = LinearLayout(this)
+        save.orientation = LinearLayout.HORIZONTAL
+        save.setPadding(0, UiKit.dp(this, 18f), 0, 0)
+        save.addView(UiKit.button(this, "保存", true) { saveAndExit() })
+        save.addView(UiKit.spacer(this, 8f))
+        save.addView(UiKit.button(this, "测试连接", false) { testConnection() })
+        save.addView(UiKit.spacer(this, 8f))
+        save.addView(UiKit.button(this, "恢复默认", false) { resetToDefault() })
+        root.addView(save)
+
+        val io = LinearLayout(this)
+        io.orientation = LinearLayout.HORIZONTAL
+        io.setPadding(0, UiKit.dp(this, 8f), 0, 0)
+        io.addView(UiKit.button(this, "导出配置", false) { exportConfig() })
+        io.addView(UiKit.spacer(this, 8f))
+        io.addView(UiKit.button(this, "导入配置", false) { importConfig() })
+        root.addView(io)
+
+        val foot = UiKit.label(this, "配置字段与 PC 端完全同名，导出的 config.json 可直接互拷。", 12f, UiKit.SUB)
+        foot.setPadding(0, UiKit.dp(this, 12f), 0, UiKit.dp(this, 24f))
+        root.addView(foot)
+
+        probeBridge()
+        return scroll
+    }
+
+    private fun section(text: String): TextView {
+        val t = UiKit.label(this, text, 15f, UiKit.ACCENT)
+        t.setPadding(0, UiKit.dp(this, 18f), 0, UiKit.dp(this, 6f))
+        return t
+    }
+
+    private fun inputField(hint: String, numeric: Boolean, password: Boolean = false): EditText {
+        val e = EditText(this)
+        e.hint = hint
+        e.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+        e.setTextColor(UiKit.INK)
+        e.setHintTextColor(UiKit.SUB)
+        e.background = UiKit.round(UiKit.CARD, 10f, UiKit.STROKE, 1f)
+        e.setPadding(UiKit.dp(this, 10f), UiKit.dp(this, 8f), UiKit.dp(this, 10f), UiKit.dp(this, 8f))
+        var type = InputType.TYPE_CLASS_TEXT
+        if (numeric) type = InputType.TYPE_CLASS_NUMBER
+        if (password) type = type or InputType.TYPE_TEXT_VARIATION_PASSWORD
+        e.inputType = type
+        val lp = LinearLayout.LayoutParams(
+            if (numeric) LinearLayout.LayoutParams.MATCH_PARENT else LinearLayout.LayoutParams.MATCH_PARENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT,
+        )
+        lp.topMargin = UiKit.dp(this, 6f)
+        e.layoutParams = lp
+        return e
+    }
+
+    private fun editField(
+        parent: LinearLayout,
+        key: String,
+        label: String,
+        hint: String,
+        numeric: Boolean,
+        password: Boolean = false,
+        weight: Boolean = false,
+    ): EditText {
+        val cap = UiKit.label(this, label, 12f, UiKit.SUB)
+        cap.setPadding(0, UiKit.dp(this, 10f), 0, 0)
+        parent.addView(cap)
+        val e = inputField(hint, numeric, password)
+        if (weight) e.layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        parent.addView(e)
+        edits[key] = e
+        return e
+    }
+
+    private fun switchField(parent: LinearLayout, key: String, label: String) {
+        val s = Switch(this)
+        s.text = label
+        s.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+        s.setTextColor(UiKit.INK)
+        s.setPadding(0, UiKit.dp(this, 6f), 0, UiKit.dp(this, 2f))
+        parent.addView(s)
+        switches[key] = s
+    }
+
+    private fun spinnerField(parent: LinearLayout, key: String, label: String, values: List<String>, labels: List<String>) {
+        val cap = UiKit.label(this, label, 12f, UiKit.SUB)
+        cap.setPadding(0, UiKit.dp(this, 10f), 0, 0)
+        parent.addView(cap)
+        val sp = Spinner(this)
+        val adapter = ArrayAdapter(this, android.R.layout.simple_spinner_item, labels)
+        adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
+        sp.adapter = adapter
+        sp.tag = values
+        val lp = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+        lp.topMargin = UiKit.dp(this, 4f)
+        sp.layoutParams = lp
+        parent.addView(sp)
+        spinners[key] = sp
+    }
+
+    private fun seekField(parent: LinearLayout, key: String, label: String, min: Int, max: Int, scale: Float, fmt: String) {
+        val row = LinearLayout(this)
+        row.orientation = LinearLayout.HORIZONTAL
+        row.gravity = Gravity.CENTER_VERTICAL
+        row.setPadding(0, UiKit.dp(this, 10f), 0, 0)
+        val cap = UiKit.label(this, label, 12f, UiKit.SUB)
+        row.addView(cap, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        val value = UiKit.label(this, "", 13f, UiKit.ACCENT)
+        row.addView(value)
+        parent.addView(row)
+        val bar = SeekBar(this)
+        bar.max = max - min
+        bar.tag = intArrayOf(min, max)
+        val lp = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+        bar.layoutParams = lp
+        parent.addView(bar)
+        val tag = "seek:" + key
+        bars[key] = bar to value
+        bar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
+                val raw = (min + progress).toFloat() / scale
+                value.text = String.format(java.util.Locale.US, fmt, raw)
+            }
+
+            override fun onStartTrackingTouch(seekBar: SeekBar?) = Unit
+            override fun onStopTrackingTouch(seekBar: SeekBar?) = Unit
+        })
+        value.tag = tag
+    }
+
+    private val bars = LinkedHashMap<String, Pair<SeekBar, TextView>>()
+
+    private fun bindValues() {
+        cfg = MwConfigStore.load(this)
+        for ((key, e) in edits) {
+            e.setText(cfg.str(key))
+        }
+        for ((key, s) in switches) {
+            s.isChecked = cfg.bool(key)
+        }
+        for ((key, sp) in spinners) {
+            val values = (sp.tag as? List<*>)?.map { it.toString() } ?: emptyList()
+            val idx = values.indexOf(cfg.str(key)).let { if (it < 0) 0 else it }
+            sp.setSelection(idx)
+        }
+        for ((key, pair) in bars) {
+            val bar = pair.first
+            val valueView = pair.second
+            val min = (bar.tag as IntArray)[0]
+            val max = (bar.tag as IntArray)[1]
+            val scale = if (key == "temperature" || key == "top_p") 100f else 1f
+            val current = if (key == "temperature" || key == "top_p") cfg.float(key) else cfg.int(key).toFloat()
+            bar.progress = (current * scale).toInt().coerceIn(min, max) - min
+        }
+    }
+
+    private fun collect(cfg: MwConfig) {
+        for ((key, e) in edits) cfg.put(key, e.text?.toString()?.trim() ?: "")
+        for ((key, s) in switches) cfg.put(key, s.isChecked)
+        for ((key, sp) in spinners) {
+            val values = (sp.tag as? List<*>)?.map { it.toString() } ?: emptyList()
+            val i = sp.selectedItemPosition.coerceIn(0, values.size - 1)
+            if (values.isNotEmpty()) cfg.put(key, values[i])
+        }
+        for ((key, pair) in bars) {
+            val bar = pair.first
+            val min = (bar.tag as IntArray)[0]
+            val scale = if (key == "temperature" || key == "top_p") 100f else 1f
+            val raw = (min + bar.progress).toFloat()
+            if (key == "temperature" || key == "top_p") cfg.put(key, raw / scale) else cfg.put(key, raw.toInt())
+        }
+        cfg.put("candidate_count", 3)
+        cfg.put("schema_version", 1)
+    }
+
+    private fun saveAndExit() {
+        val next = cfg.copyOf()
+        collect(next)
+        val error = ConfigValidator.validate(next)
+        if (error != null) {
+            toast(MwErrors.zh(error))
+            return
+        }
+        MwConfigStore.save(this, next)
+        cfg = next
+        toast("已保存")
+        finish()
+    }
+
+    private fun resetToDefault() {
+        MwConfigStore.save(this, MwConfig.default())
+        cfg = MwConfigStore.load(this)
+        bindValues()
+        toast("已恢复默认值")
+    }
+
+    private fun testConnection() {
+        val next = cfg.copyOf()
+        collect(next)
+        val error = ConfigValidator.validate(next)
+        if (error != null) {
+            toast(MwErrors.zh(error))
+            return
+        }
+        toast("正在连接…")
+        scope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val client = HttpLlmClient(this@SettingsActivity, next, MwLog(this@SettingsActivity, next))
+                    client.chat("你好", "回复 ok 两个字符", 0.1f, 8)
+                }
+            }
+            result.onSuccess { toast("连接成功：" + it.take(40)) }
+                .onFailure { e ->
+                    val code = (e as? com.congge.musewrite.core.LlmException)?.code ?: "MW-E999"
+                    toast(MwErrors.zh(code, mapOf("endpoint" to next.str("endpoint"))))
+                }
+        }
+    }
+
+    private fun fetchModels() {
+        val next = cfg.copyOf()
+        collect(next)
+        val error = ConfigValidator.validate(next)
+        if (error != null) {
+            toast(MwErrors.zh(error))
+            return
+        }
+        scope.launch {
+            val models = withContext(Dispatchers.IO) {
+                runCatching {
+                    HttpLlmClient(this@SettingsActivity, next, MwLog(this@SettingsActivity, next)).listModels()
+                }.getOrDefault(emptyList())
+            }
+            if (models.isEmpty()) {
+                toast("没取到模型列表，可直接手填模型名")
+                return@launch
+            }
+            AlertDialog.Builder(this@SettingsActivity)
+                .setTitle("选择模型")
+                .setItems(models.toTypedArray()) { _, which ->
+                    edits["model"]?.setText(models[which])
+                }
+                .setNegativeButton("取消", null)
+                .show()
+        }
+    }
+
+    private fun exportConfig() {
+        val next = cfg.copyOf()
+        collect(next)
+        runCatching { MwConfigStore.exportJson(this, next) }
+            .onSuccess { toast("已导出到 " + it.absolutePath) }
+            .onFailure { toast("导出失败：" + (it.message ?: "")) }
+    }
+
+    private fun importConfig() {
+        val file = MwConfigStore.exportFile(this)
+        if (!file.exists()) {
+            toast("没有找到 " + file.absolutePath)
+            return
+        }
+        runCatching { MwConfigStore.importJson(this, file) }
+            .onSuccess { pair ->
+                MwConfigStore.save(this, pair.first)
+                cfg = pair.first
+                bindValues()
+                val unknown = if (pair.second.isEmpty()) "" else "（忽略未知字段 " + pair.second.size + " 个）"
+                toast("已导入" + unknown)
+            }
+            .onFailure { toast("导入失败：" + (it.message ?: "")) }
+    }
+
+    private fun probeBridge() {
+        scope.launch {
+            val status = withContext(Dispatchers.IO) { BridgeManager.get(this@SettingsActivity).probe(force = true) }
+            val label = when (status.channel) {
+                Channel.SHIZUKU -> "Sui(Shizuku) 就绪"
+                Channel.SU -> "su 就绪"
+                else -> "受限模式：仅无障碍可用"
+            }
+            privStatus?.text = "特权通道：" + label + " · " + status.detail
+            privStatus?.setTextColor(if (status.channel == Channel.NONE) UiKit.WARN else UiKit.ACCENT)
+        }
+    }
+
+    private fun dialSui() {
+        runCatching {
+            startActivity(Intent(Intent.ACTION_DIAL, android.net.Uri.parse("tel:" + android.net.Uri.encode("*#*#784784#*#*"))))
+        }.onFailure { toast("拨号盘打不开，请手动输入 *#*#784784#*#*") }
+    }
+
+    private fun toast(msg: String) = Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+}

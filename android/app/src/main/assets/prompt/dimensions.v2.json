@@ -1,0 +1,418 @@
+{
+  "version": "2.0",
+  "note": "MuseWrite 写作维度库：person(人称/视角) × style(文风) × pacing(节奏) × dialogue(对话密度) × psych(心理描写)。profile 由 axes 组合渲染成提示词，双端只读渲染结果。",
+  "axes": {
+    "person": {
+      "first": {
+        "label": "第一人称",
+        "rule": "用“我”叙述，只写主视角亲眼所见、亲耳所闻。"
+      },
+      "third_limited": {
+        "label": "第三人称限知",
+        "rule": "用第三人称，只呈现主视角人物能感知到的动作、对话与环境；不进入任何人物内心，不写他人动机。"
+      },
+      "third_omniscient": {
+        "label": "第三人称全知",
+        "rule": "用第三人称，可在不同人物之间切换所见，但只写外部可见的动作、对话、环境，不解释动机。"
+      },
+      "second": {
+        "label": "第二人称",
+        "rule": "用“你”叙述，把读者放进场景现场。"
+      }
+    },
+    "style": {
+      "baimiao": {
+        "label": "白描",
+        "rule": "白描：只用动作、对话、可见细节推进；不形容情绪，不堆比喻，形容词极少，一个动作一个信息。"
+      },
+      "wangwen": {
+        "label": "网文",
+        "rule": "网文节奏：信息密度高，段落短，句末留钩子，少形容，多动作与对话。"
+      },
+      "gudian": {
+        "label": "古风",
+        "rule": "古风白话：用词克制，避开现代词与外来度量，句式偏短，少用感叹。"
+      },
+      "lenglie": {
+        "label": "冷冽",
+        "rule": "冷冽：短句为主，留白，克制的暴烈，痛感用动作写，不写呻吟。"
+      },
+      "xuanyi": {
+        "label": "悬疑",
+        "rule": "悬疑：用异常细节暗示危险，制造信息缺口，不点破、不解释。"
+      },
+      "yishi": {
+        "label": "意识流",
+        "rule": "意识流：以感官、联想、记忆的流动推进，允许跳跃，但句子仍要能读懂。"
+      }
+    },
+    "pacing": {
+      "fast": {
+        "label": "快",
+        "rule": "节奏快：多用短句与连续动作，少铺垫，每个句子都推进位置或状态。"
+      },
+      "mid": {
+        "label": "中",
+        "rule": "节奏中：动作与细节交替，允许一句呼吸。"
+      },
+      "slow": {
+        "label": "慢",
+        "rule": "节奏慢：环境与感官细节铺开，句子放长，让场景自己说话。"
+      }
+    },
+    "dialogue": {
+      "high": {
+        "label": "对话多",
+        "rule": "对话密度高：大部分推进由台词完成，每句台词带一个动作或环境锚点，不用“他说”反复起头。"
+      },
+      "mid": {
+        "label": "对话中",
+        "rule": "对话与叙述交替，台词点到为止。"
+      },
+      "low": {
+        "label": "对话少",
+        "rule": "以叙述与动作推进，台词只用于关键节点。"
+      }
+    },
+    "psych": {
+      "none": {
+        "label": "禁心理",
+        "rule": "不写心理：不出现“他想/她感到/心里/暗自/明白过来/觉得”这类内心描写，情绪只能由动作与环境透出。"
+      },
+      "light": {
+        "label": "轻心理",
+        "rule": "允许极少量内心，一条候选最多一句，不得整段独白。"
+      },
+      "free": {
+        "label": "心理自由",
+        "rule": "允许内心描写，但仍须以外部动作收束。"
+      }
+    }
+  },
+  "profiles": [
+    {
+      "id": "third_limited_baimiao",
+      "label": "第三人称限知 · 白描",
+      "person": "third_limited",
+      "style": "baimiao",
+      "pacing": "mid",
+      "dialogue": "mid",
+      "psych": "none",
+      "targets": {
+        "avg_sent": [
+          20,
+          34
+        ],
+        "short_ratio": [
+          0,
+          0.12
+        ],
+        "dialogue_ratio": [
+          0.1,
+          0.4
+        ],
+        "psych_density": [
+          0,
+          1.5
+        ]
+      }
+    },
+    {
+      "id": "third_limited_wangwen",
+      "label": "第三人称限知 · 网文",
+      "person": "third_limited",
+      "style": "wangwen",
+      "pacing": "fast",
+      "dialogue": "high",
+      "psych": "none",
+      "targets": {
+        "avg_sent": [
+          10,
+          22
+        ],
+        "short_ratio": [
+          0.15,
+          0.6
+        ],
+        "dialogue_ratio": [
+          0.25,
+          0.65
+        ],
+        "psych_density": [
+          0,
+          2
+        ]
+      }
+    },
+    {
+      "id": "third_limited_lenglie",
+      "label": "第三人称限知 · 冷冽",
+      "person": "third_limited",
+      "style": "lenglie",
+      "pacing": "fast",
+      "dialogue": "low",
+      "psych": "none",
+      "targets": {
+        "avg_sent": [
+          8,
+          20
+        ],
+        "short_ratio": [
+          0.2,
+          0.7
+        ],
+        "dialogue_ratio": [
+          0,
+          0.25
+        ],
+        "psych_density": [
+          0,
+          1
+        ]
+      }
+    },
+    {
+      "id": "third_limited_xuanyi",
+      "label": "第三人称限知 · 悬疑",
+      "person": "third_limited",
+      "style": "xuanyi",
+      "pacing": "slow",
+      "dialogue": "mid",
+      "psych": "none",
+      "targets": {
+        "avg_sent": [
+          16,
+          32
+        ],
+        "short_ratio": [
+          0,
+          0.2
+        ],
+        "dialogue_ratio": [
+          0.05,
+          0.4
+        ],
+        "psych_density": [
+          0,
+          2
+        ]
+      }
+    },
+    {
+      "id": "third_limited_gudian",
+      "label": "第三人称限知 · 古风",
+      "person": "third_limited",
+      "style": "gudian",
+      "pacing": "mid",
+      "dialogue": "mid",
+      "psych": "none",
+      "targets": {
+        "avg_sent": [
+          12,
+          26
+        ],
+        "short_ratio": [
+          0.05,
+          0.4
+        ],
+        "dialogue_ratio": [
+          0.1,
+          0.45
+        ],
+        "psych_density": [
+          0,
+          2
+        ]
+      }
+    },
+    {
+      "id": "third_limited_yishi",
+      "label": "第三人称限知 · 意识流",
+      "person": "third_limited",
+      "style": "yishi",
+      "pacing": "slow",
+      "dialogue": "low",
+      "psych": "light",
+      "targets": {
+        "avg_sent": [
+          24,
+          48
+        ],
+        "short_ratio": [
+          0,
+          0.15
+        ],
+        "dialogue_ratio": [
+          0,
+          0.25
+        ],
+        "psych_density": [
+          1,
+          8
+        ]
+      }
+    },
+    {
+      "id": "third_omniscient_classic",
+      "label": "第三人称全知 · 传统",
+      "person": "third_omniscient",
+      "style": "baimiao",
+      "pacing": "mid",
+      "dialogue": "mid",
+      "psych": "none",
+      "targets": {
+        "avg_sent": [
+          20,
+          38
+        ],
+        "short_ratio": [
+          0,
+          0.15
+        ],
+        "dialogue_ratio": [
+          0.1,
+          0.4
+        ],
+        "psych_density": [
+          0,
+          2
+        ]
+      }
+    },
+    {
+      "id": "first_baimiao",
+      "label": "第一人称 · 白描",
+      "person": "first",
+      "style": "baimiao",
+      "pacing": "mid",
+      "dialogue": "mid",
+      "psych": "none",
+      "targets": {
+        "avg_sent": [
+          14,
+          30
+        ],
+        "short_ratio": [
+          0,
+          0.3
+        ],
+        "dialogue_ratio": [
+          0.1,
+          0.45
+        ],
+        "psych_density": [
+          0,
+          2
+        ]
+      }
+    },
+    {
+      "id": "first_inner",
+      "label": "第一人称 · 内心",
+      "person": "first",
+      "style": "baimiao",
+      "pacing": "slow",
+      "dialogue": "low",
+      "psych": "free",
+      "targets": {
+        "avg_sent": [
+          18,
+          40
+        ],
+        "short_ratio": [
+          0,
+          0.2
+        ],
+        "dialogue_ratio": [
+          0,
+          0.25
+        ],
+        "psych_density": [
+          3,
+          20
+        ]
+      }
+    },
+    {
+      "id": "second_person",
+      "label": "第二人称 · 白描",
+      "person": "second",
+      "style": "baimiao",
+      "pacing": "mid",
+      "dialogue": "mid",
+      "psych": "light",
+      "targets": {
+        "avg_sent": [
+          12,
+          30
+        ],
+        "short_ratio": [
+          0.05,
+          0.35
+        ],
+        "dialogue_ratio": [
+          0.05,
+          0.4
+        ],
+        "psych_density": [
+          0,
+          4
+        ]
+      }
+    },
+    {
+      "id": "third_limited_action",
+      "label": "第三人称限知 · 动作",
+      "person": "third_limited",
+      "style": "lenglie",
+      "pacing": "fast",
+      "dialogue": "low",
+      "psych": "none",
+      "targets": {
+        "avg_sent": [
+          8,
+          18
+        ],
+        "short_ratio": [
+          0.3,
+          0.8
+        ],
+        "dialogue_ratio": [
+          0,
+          0.2
+        ],
+        "psych_density": [
+          0,
+          1
+        ]
+      }
+    },
+    {
+      "id": "third_limited_romance",
+      "label": "第三人称限知 · 情感",
+      "person": "third_limited",
+      "style": "baimiao",
+      "pacing": "mid",
+      "dialogue": "high",
+      "psych": "light",
+      "targets": {
+        "avg_sent": [
+          12,
+          26
+        ],
+        "short_ratio": [
+          0.05,
+          0.35
+        ],
+        "dialogue_ratio": [
+          0.3,
+          0.7
+        ],
+        "psych_density": [
+          0,
+          4
+        ]
+      }
+    }
+  ]
+}

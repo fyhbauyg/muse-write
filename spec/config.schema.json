@@ -1,0 +1,386 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://musewrite.local/spec/config.schema.json",
+  "title": "MuseWrite 配置（PC 与 Android 同名同义）",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "endpoint",
+    "model",
+    "api_key",
+    "api_key_source",
+    "api_key_env",
+    "request_extra_headers",
+    "allow_insecure_http",
+    "temperature",
+    "top_p",
+    "max_tokens",
+    "candidate_count",
+    "context_chars",
+    "context_mode",
+    "style_preset",
+    "system_extra",
+    "min_chars",
+    "max_chars",
+    "sentences_min",
+    "sentences_max",
+    "dedupe",
+    "connect_timeout_ms",
+    "request_timeout_ms",
+    "retry_max",
+    "degrade_retry_n",
+    "degrade_parallel_fill",
+    "degrade_parallel_attempts",
+    "local_fallback",
+    "insert_mode",
+    "insert_restore_focus",
+    "insert_paste_delay_ms",
+    "insert_clipboard_restore",
+    "insert_append_at_cursor",
+    "hotkey_generate",
+    "hotkey_insert_1",
+    "hotkey_insert_2",
+    "hotkey_insert_3",
+    "overlay_enabled",
+    "overlay_anchor",
+    "float_ball_enabled",
+    "float_ball_tap_action",
+    "float_ball_long_press_action",
+    "notification_enabled",
+    "log_enabled",
+    "log_dir",
+    "log_level",
+    "log_keep_days",
+    "log_context",
+    "log_redact"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "integer",
+      "description": "配置格式版本，必须为 1",
+      "default": 1,
+      "const": 1
+    },
+    "endpoint": {
+      "type": "string",
+      "description": "OpenAI 兼容 chat/completions 完整 URL",
+      "default": "http://127.0.0.1:8080/v1/chat/completions"
+    },
+    "model": {
+      "type": "string",
+      "description": "模型名",
+      "default": "Qwen3.5",
+      "minLength": 1,
+      "maxLength": 128
+    },
+    "api_key": {
+      "type": "string",
+      "description": "直接填写的密钥，仅 api_key_source=config 时生效",
+      "default": ""
+    },
+    "api_key_source": {
+      "type": "string",
+      "description": "密钥来源",
+      "default": "env",
+      "enum": [
+        "config",
+        "env",
+        "none"
+      ]
+    },
+    "api_key_env": {
+      "type": "string",
+      "description": "环境变量名",
+      "default": "MUSEWRITE_API_KEY"
+    },
+    "request_extra_headers": {
+      "type": "object",
+      "description": "追加请求头",
+      "default": {},
+      "additionalProperties": {
+        "type": "string"
+      }
+    },
+    "allow_insecure_http": {
+      "type": "boolean",
+      "description": "允许非环回 http://",
+      "default": true
+    },
+    "temperature": {
+      "type": "number",
+      "description": "采样温度",
+      "default": 0.9,
+      "minimum": 0,
+      "maximum": 2
+    },
+    "top_p": {
+      "type": "number",
+      "description": "核采样",
+      "default": 0.95,
+      "minimum": 0.05,
+      "maximum": 1
+    },
+    "max_tokens": {
+      "type": "integer",
+      "description": "单次响应 token 上限",
+      "default": 220,
+      "minimum": 32,
+      "maximum": 2048
+    },
+    "candidate_count": {
+      "type": "integer",
+      "description": "候选条数，只读恒为 3",
+      "default": 3,
+      "const": 3
+    },
+    "context_chars": {
+      "type": "integer",
+      "description": "上文最大字符数",
+      "default": 1200,
+      "minimum": 100,
+      "maximum": 4000
+    },
+    "context_mode": {
+      "type": "string",
+      "description": "取上文方式",
+      "default": "cursor_prefix",
+      "enum": [
+        "cursor_prefix"
+      ]
+    },
+    "style_preset": {
+      "type": "string",
+      "description": "风格预设",
+      "default": "default",
+      "enum": [
+        "default",
+        "action",
+        "atmosphere",
+        "dialogue",
+        "suspense",
+        "ancient"
+      ]
+    },
+    "system_extra": {
+      "type": "string",
+      "description": "追加在 system 末尾的个人偏好",
+      "default": "",
+      "maxLength": 200
+    },
+    "min_chars": {
+      "type": "integer",
+      "description": "候选最短字符数",
+      "default": 8,
+      "minimum": 4,
+      "maximum": 200
+    },
+    "max_chars": {
+      "type": "integer",
+      "description": "候选最长字符数",
+      "default": 160,
+      "minimum": 20,
+      "maximum": 600
+    },
+    "sentences_min": {
+      "type": "integer",
+      "description": "每条候选最少句数",
+      "default": 1,
+      "const": 1
+    },
+    "sentences_max": {
+      "type": "integer",
+      "description": "每条候选最多句数",
+      "default": 3,
+      "const": 3
+    },
+    "dedupe": {
+      "type": "boolean",
+      "description": "是否去重",
+      "default": true
+    },
+    "connect_timeout_ms": {
+      "type": "integer",
+      "description": "建连超时",
+      "default": 5000,
+      "minimum": 1000,
+      "maximum": 30000
+    },
+    "request_timeout_ms": {
+      "type": "integer",
+      "description": "整请求超时",
+      "default": 20000,
+      "minimum": 3000,
+      "maximum": 180000
+    },
+    "retry_max": {
+      "type": "integer",
+      "description": "网络/5xx 重试次数",
+      "default": 1,
+      "minimum": 0,
+      "maximum": 3
+    },
+    "degrade_retry_n": {
+      "type": "integer",
+      "description": "降级第二级重试次数",
+      "default": 1,
+      "minimum": 0,
+      "maximum": 2
+    },
+    "degrade_parallel_fill": {
+      "type": "boolean",
+      "description": "降级第三级并发补足",
+      "default": true
+    },
+    "degrade_parallel_attempts": {
+      "type": "integer",
+      "description": "并发补足并发数",
+      "default": 2,
+      "minimum": 1,
+      "maximum": 4
+    },
+    "local_fallback": {
+      "type": "boolean",
+      "description": "最后一级内置句补位",
+      "default": false
+    },
+    "insert_mode": {
+      "type": "string",
+      "description": "主回填方式",
+      "default": "clipboard_paste",
+      "enum": [
+        "clipboard_paste",
+        "clipboard_only",
+        "accessibility_set_text"
+      ]
+    },
+    "insert_restore_focus": {
+      "type": "boolean",
+      "description": "PC 粘贴前还原焦点窗口",
+      "default": true
+    },
+    "insert_paste_delay_ms": {
+      "type": "integer",
+      "description": "PC 写剪贴板到 Ctrl+V 的间隔",
+      "default": 60,
+      "minimum": 0,
+      "maximum": 1000
+    },
+    "insert_clipboard_restore": {
+      "type": "boolean",
+      "description": "粘贴后还原原剪贴板",
+      "default": true
+    },
+    "insert_append_at_cursor": {
+      "type": "boolean",
+      "description": "插在光标处（false=追加到文末）",
+      "default": true
+    },
+    "hotkey_generate": {
+      "type": "string",
+      "description": "PC 全局热键（生成）",
+      "default": "Ctrl+Alt+Space",
+      "pattern": "^[A-Za-z0-9+]+$"
+    },
+    "hotkey_insert_1": {
+      "type": "string",
+      "description": "PC 回填第 1 条",
+      "default": "Ctrl+Alt+1",
+      "pattern": "^[A-Za-z0-9+]+$"
+    },
+    "hotkey_insert_2": {
+      "type": "string",
+      "description": "PC 回填第 2 条",
+      "default": "Ctrl+Alt+2",
+      "pattern": "^[A-Za-z0-9+]+$"
+    },
+    "hotkey_insert_3": {
+      "type": "string",
+      "description": "PC 回填第 3 条",
+      "default": "Ctrl+Alt+3",
+      "pattern": "^[A-Za-z0-9+]+$"
+    },
+    "overlay_enabled": {
+      "type": "boolean",
+      "description": "PC 悬浮窗开关",
+      "default": true
+    },
+    "overlay_anchor": {
+      "type": "string",
+      "description": "悬浮窗位置",
+      "default": "cursor",
+      "enum": [
+        "cursor",
+        "tray",
+        "fixed"
+      ]
+    },
+    "float_ball_enabled": {
+      "type": "boolean",
+      "description": "Android 悬浮球开关",
+      "default": true
+    },
+    "float_ball_tap_action": {
+      "type": "string",
+      "description": "悬浮球点按行为",
+      "default": "generate",
+      "enum": [
+        "generate",
+        "panel"
+      ]
+    },
+    "float_ball_long_press_action": {
+      "type": "string",
+      "description": "悬浮球长按行为",
+      "default": "custom_prompt",
+      "enum": [
+        "custom_prompt",
+        "style_picker"
+      ]
+    },
+    "notification_enabled": {
+      "type": "boolean",
+      "description": "Android 常驻通知栏按钮",
+      "default": true
+    },
+    "log_enabled": {
+      "type": "boolean",
+      "description": "日志总开关",
+      "default": true
+    },
+    "log_dir": {
+      "type": "string",
+      "description": "日志目录",
+      "default": "%APPDATA%\\MuseWrite\\logs"
+    },
+    "log_level": {
+      "type": "string",
+      "description": "日志级别",
+      "default": "info",
+      "enum": [
+        "error",
+        "warn",
+        "info",
+        "debug"
+      ]
+    },
+    "log_keep_days": {
+      "type": "integer",
+      "description": "日志保留天数",
+      "default": 7,
+      "minimum": 1,
+      "maximum": 90
+    },
+    "log_context": {
+      "type": "boolean",
+      "description": "是否记录上文正文",
+      "default": false
+    },
+    "log_redact": {
+      "type": "boolean",
+      "description": "打码密钥，恒 true",
+      "default": true,
+      "const": true
+    }
+  }
+}

@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="mw_bg">#FFF7F5F2</color>
+    <color name="mw_ink">#FF22201D</color>
+    <color name="mw_sub">#FF6B6660</color>
+    <color name="mw_accent">#FF2F6F5B</color>
+    <color name="mw_accent_dim">#FF8FB3A6</color>
+    <color name="mw_card">#FFFFFFFF</color>
+    <color name="mw_stroke">#FFE2DED7</color>
+    <color name="mw_warn">#FFB4541F</color>
+</resources>

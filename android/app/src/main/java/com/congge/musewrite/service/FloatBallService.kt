@@ -1,0 +1,657 @@
+package com.congge.musewrite.service
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.graphics.Color
+import android.graphics.PixelFormat
+import android.graphics.drawable.Icon
+import android.net.Uri
+import android.os.Bundle
+import android.os.Handler
+import android.os.IBinder
+import android.os.Looper
+import android.provider.Settings
+import android.text.InputType
+import android.util.TypedValue
+import android.view.Gravity
+import android.view.MotionEvent
+import android.view.View
+import android.view.WindowManager
+import android.widget.EditText
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+import android.widget.Toast
+import com.congge.musewrite.R
+import com.congge.musewrite.contract.Contract
+import com.congge.musewrite.core.Generator
+import com.congge.musewrite.core.MwConfig
+import com.congge.musewrite.core.MwConfigStore
+import com.congge.musewrite.core.MwErrors
+import com.congge.musewrite.core.MwLog
+import com.congge.musewrite.ui.MainActivity
+import com.congge.musewrite.ui.SettingsActivity
+import com.congge.musewrite.ui.UiKit
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlin.math.abs
+
+/**
+ * 悬浮球 + 三候选卡片浮窗（CONTRACT §4.2 / §5）。
+ * - 悬浮球：TYPE_APPLICATION_OVERLAY，可拖动，贴边半透明隐藏，点按/长按按配置分派。
+ * - 候选卡片：三张等宽卡片，点按回填、长按只复制；右上「换一批」。
+ * - 前台服务保活，通知栏常驻按钮（续写 / 换风格 / 收起球）。
+ */
+class FloatBallService : Service() {
+
+    companion object {
+        const val ACTION_START = "com.congge.musewrite.action.START"
+        const val ACTION_STOP = "com.congge.musewrite.action.STOP"
+        const val ACTION_GENERATE = "com.congge.musewrite.action.GENERATE"
+        const val ACTION_STYLE_NEXT = "com.congge.musewrite.action.STYLE_NEXT"
+        const val ACTION_TOGGLE_BALL = "com.congge.musewrite.action.TOGGLE_BALL"
+
+        private const val CHANNEL_ID = "musewrite_ball"
+        private const val NOTIF_ID = 1001
+
+        @Volatile
+        var running: Boolean = false
+            private set
+
+        fun start(ctx: Context) {
+            val i = Intent(ctx, FloatBallService::class.java).setAction(ACTION_START)
+            runCatching { ctx.startForegroundService(i) }
+        }
+
+        fun stop(ctx: Context) {
+            val i = Intent(ctx, FloatBallService::class.java).setAction(ACTION_STOP)
+            runCatching { ctx.startService(i) }
+        }
+
+        fun send(ctx: Context, action: String) {
+            val i = Intent(ctx, FloatBallService::class.java).setAction(action)
+            runCatching { ctx.startService(i) }
+        }
+    }
+
+    private lateinit var wm: WindowManager
+    private var cfg: MwConfig = MwConfig.default()
+    private lateinit var log: MwLog
+    private lateinit var generator: Generator
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val handler = Handler(Looper.getMainLooper())
+
+    private var ball: View? = null
+    private var ballLp: WindowManager.LayoutParams? = null
+    private var panel: View? = null
+    private var panelLp: WindowManager.LayoutParams? = null
+    private var candidates: List<Contract.Candidate> = emptyList()
+    private var currentStyle: String = "default"
+    private var generateJob: Job? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        wm = getSystemService(Context.WINDOW_SERVICE) as WindowManager
+        reloadConfig()
+        startForegroundWithNotification()
+        running = true
+        if (!canOverlay()) {
+            toast("缺少悬浮窗权限：去「设置」里允许显示在其他应用上层")
+            return
+        }
+        if (cfg.floatBallEnabled) showBall()
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        reloadConfig()
+        when (intent?.action) {
+            ACTION_STOP -> {
+                stopSelf()
+                return START_NOT_STICKY
+            }
+            ACTION_GENERATE -> startGenerate("")
+            ACTION_STYLE_NEXT -> cycleStyle()
+            ACTION_TOGGLE_BALL -> toggleBall()
+            else -> {
+                if (canOverlay() && ball == null && cfg.floatBallEnabled) showBall()
+            }
+        }
+        return START_STICKY
+    }
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onDestroy() {
+        running = false
+        generateJob?.cancel()
+        scope.cancel()
+        removePanel()
+        removeBall()
+        runCatching { stopForeground(true) }
+        super.onDestroy()
+    }
+
+    // ---------- 配置 ----------
+
+    private fun reloadConfig() {
+        cfg = MwConfigStore.load(this)
+        log = MwLog(this, cfg)
+        generator = Generator(this, cfg, log)
+        if (currentStyle.isBlank() || !generator.styles().contains(currentStyle)) {
+            currentStyle = cfg.stylePreset
+        }
+    }
+
+    // ---------- 通知 ----------
+
+    private fun startForegroundWithNotification() {
+        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        if (android.os.Build.VERSION.SDK_INT >= 26) {
+            val ch = NotificationChannel(
+                CHANNEL_ID,
+                getString(R.string.notif_channel_name),
+                NotificationManager.IMPORTANCE_LOW,
+            )
+            ch.description = getString(R.string.notif_channel_desc)
+            nm.createNotificationChannel(ch)
+        }
+        runCatching { startForeground(NOTIF_ID, buildNotification()) }
+            .onFailure { startForeground(NOTIF_ID, simpleNotification()) }
+    }
+
+    private fun pending(action: String): PendingIntent {
+        val i = Intent(this, FloatBallService::class.java).setAction(action)
+        return PendingIntent.getService(
+            this, action.hashCode(), i,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+    }
+
+    private fun buildNotification(): Notification {
+        val open = PendingIntent.getActivity(
+            this, 1, Intent(this, MainActivity::class.java),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        val icon = Icon.createWithResource(this, R.drawable.ic_stat_notify)
+        val b = Notification.Builder(this, CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_stat_notify)
+            .setContentTitle(getString(R.string.notif_title))
+            .setContentText(getString(R.string.notif_text))
+            .setContentIntent(open)
+            .setOngoing(true)
+        if (cfg.notificationEnabled) {
+            b.addAction(Notification.Action.Builder(icon, getString(R.string.notif_action_generate), pending(ACTION_GENERATE)).build())
+            b.addAction(Notification.Action.Builder(icon, getString(R.string.notif_action_style), pending(ACTION_STYLE_NEXT)).build())
+            b.addAction(Notification.Action.Builder(icon, getString(R.string.notif_action_toggle), pending(ACTION_TOGGLE_BALL)).build())
+        }
+        return b.build()
+    }
+
+    private fun simpleNotification(): Notification =
+        Notification.Builder(this, CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_stat_notify)
+            .setContentTitle(getString(R.string.notif_title))
+            .setOngoing(true)
+            .build()
+
+    // ---------- 悬浮球 ----------
+
+    private fun canOverlay(): Boolean = Settings.canDrawOverlays(this)
+
+    private fun showBall() {
+        if (ball != null) return
+        val size = UiKit.dp(this, 54f)
+        val v = TextView(this)
+        v.text = "续"
+        v.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f)
+        v.setTextColor(Color.WHITE)
+        v.gravity = Gravity.CENTER
+        v.background = UiKit.round(UiKit.ACCENT, 27f, Color.parseColor("#40FFFFFF"), 1f)
+        v.elevation = UiKit.dp(this, 8f).toFloat()
+        val lp = WindowManager.LayoutParams(
+            size,
+            size,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+            PixelFormat.TRANSLUCENT,
+        )
+        lp.gravity = Gravity.TOP or Gravity.START
+        val dm = resources.displayMetrics
+        lp.x = dm.widthPixels - size - UiKit.dp(this, 10f)
+        // 放在屏幕上部 1/3：输入法弹出时（IME 窗口层级高于悬浮窗）球不会被键盘盖住
+        lp.y = dm.heightPixels / 3
+        attachBallTouch(v, lp, size)
+        val added = runCatching { wm.addView(v, lp) }.isSuccess
+        if (!added) {
+            toast("悬浮球添加失败：检查悬浮窗权限")
+            return
+        }
+        ball = v
+        ballLp = lp
+    }
+
+    private fun removeBall() {
+        ball?.let { runCatching { wm.removeView(it) } }
+        ball = null
+        ballLp = null
+    }
+
+    private fun toggleBall() {
+        if (ball == null) showBall() else removeBall()
+    }
+
+    private fun attachBallTouch(v: View, lp: WindowManager.LayoutParams, size: Int) {
+        val slop = UiKit.dp(this, 6f).toFloat()
+        var downX = 0f
+        var downY = 0f
+        var startX = 0
+        var startY = 0
+        var dragging = false
+        var longFired = false
+        val longPress = Runnable {
+            if (!dragging) {
+                longFired = true
+                onLongPress()
+            }
+        }
+        v.setOnTouchListener { _, e ->
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    downX = e.rawX
+                    downY = e.rawY
+                    startX = lp.x
+                    startY = lp.y
+                    dragging = false
+                    longFired = false
+                    v.alpha = 1f
+                    handler.postDelayed(longPress, 460L)
+                    true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val dx = e.rawX - downX
+                    val dy = e.rawY - downY
+                    if (!dragging && (abs(dx) > slop || abs(dy) > slop)) {
+                        dragging = true
+                        handler.removeCallbacks(longPress)
+                    }
+                    if (dragging) {
+                        val dm = resources.displayMetrics
+                        lp.x = (startX + dx).toInt().coerceIn(-size / 2, dm.widthPixels - size / 2)
+                        lp.y = (startY + dy).toInt().coerceIn(0, dm.heightPixels - size)
+                        runCatching { wm.updateViewLayout(v, lp) }
+                    }
+                    true
+                }
+                MotionEvent.ACTION_UP -> {
+                    handler.removeCallbacks(longPress)
+                    if (dragging) {
+                        settleEdge(v, lp, size)
+                    } else if (!longFired) {
+                        onTap()
+                    }
+                    true
+                }
+                else -> {
+                    handler.removeCallbacks(longPress)
+                    false
+                }
+            }
+        }
+    }
+
+    /** 贴边：停到最近的屏幕边缘，半透明隐藏；再触摸就恢复不透明。 */
+    private fun settleEdge(v: View, lp: WindowManager.LayoutParams, size: Int) {
+        val dm = resources.displayMetrics
+        val margin = UiKit.dp(this, 8f)
+        lp.x = if (lp.x + size / 2 < dm.widthPixels / 2) -size / 4 else dm.widthPixels - size + size / 4 - margin
+        lp.x = lp.x.coerceIn(-size / 2, dm.widthPixels - size / 2)
+        runCatching { wm.updateViewLayout(v, lp) }
+        v.alpha = 0.6f
+    }
+
+    private fun onTap() {
+        when (cfg.tapAction) {
+            "panel" -> showIdlePanel()
+            else -> startGenerate("")
+        }
+    }
+
+    private fun onLongPress() {
+        when (cfg.longPressAction) {
+            "style_picker" -> cycleStyle()
+            else -> showPromptPanel()
+        }
+    }
+
+    private fun cycleStyle() {
+        val styles = generator.styles()
+        if (styles.isEmpty()) return
+        val idx = styles.indexOf(currentStyle).let { if (it < 0) 0 else it }
+        currentStyle = styles[(idx + 1) % styles.size]
+        toast("风格：" + generator.styleLabel(currentStyle))
+    }
+
+    // ---------- 面板 ----------
+
+    private fun removePanel() {
+        panel?.let { runCatching { wm.removeView(it) } }
+        panel = null
+        panelLp = null
+    }
+
+    private fun showPanel(content: View, focusable: Boolean) {
+        removePanel()
+        val lp = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            if (focusable) {
+                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
+            } else {
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+            },
+            PixelFormat.TRANSLUCENT,
+        )
+        lp.gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+        lp.y = UiKit.dp(this, 18f)
+        lp.softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE or WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE
+        runCatching { wm.addView(content, lp) }
+        panel = content
+        panelLp = lp
+    }
+
+    private fun panelRoot(): LinearLayout {
+        val root = LinearLayout(this)
+        root.orientation = LinearLayout.VERTICAL
+        val pad = UiKit.dp(this, 12f)
+        root.setPadding(pad, pad, pad, pad)
+        root.background = UiKit.round(UiKit.PANEL_BG, 16f, UiKit.STROKE, 1f)
+        root.elevation = UiKit.dp(this, 12f).toFloat()
+        return root
+    }
+
+    private fun header(title: String, root: LinearLayout) {
+        val row = LinearLayout(this)
+        row.orientation = LinearLayout.HORIZONTAL
+        row.gravity = Gravity.CENTER_VERTICAL
+        val t = UiKit.label(this, title, 13f, UiKit.SUB)
+        val tLp = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        row.addView(t, tLp)
+        val style = UiKit.label(this, generator.styleLabel(currentStyle), 12f, UiKit.ACCENT)
+        style.setPadding(UiKit.dp(this, 8f), UiKit.dp(this, 3f), UiKit.dp(this, 8f), UiKit.dp(this, 3f))
+        style.background = UiKit.round(UiKit.CARD, 10f, UiKit.STROKE, 1f)
+        style.setOnClickListener { cycleStyle() }
+        row.addView(style)
+        root.addView(row)
+    }
+
+    private fun showIdlePanel() {
+        val root = panelRoot()
+        header("灵感续 · 待触发", root)
+        val hint = UiKit.label(this, "点按悬浮球即可生成三条候选；长按换自定义提示。", 13f, UiKit.SUB)
+        hint.setPadding(0, UiKit.dp(this, 10f), 0, UiKit.dp(this, 4f))
+        root.addView(hint)
+        val actions = LinearLayout(this)
+        actions.orientation = LinearLayout.HORIZONTAL
+        actions.addView(UiKit.button(this, "生成", true) { startGenerate("") })
+        actions.addView(UiKit.spacer(this, 8f))
+        actions.addView(UiKit.button(this, "设置", false) { openSettings() })
+        actions.addView(UiKit.spacer(this, 8f))
+        actions.addView(UiKit.button(this, "关闭", false) { removePanel() })
+        root.addView(actions)
+        showPanel(root, focusable = false)
+    }
+
+    private fun showLoading(prompt: String) {
+        val root = panelRoot()
+        header("灵感续 · 生成中", root)
+        val hint = UiKit.label(this, if (prompt.isBlank()) "正在让模型写三条候选…" else "正在按「" + prompt + "」写三条候选…", 13f, UiKit.SUB)
+        hint.setPadding(0, UiKit.dp(this, 10f), 0, UiKit.dp(this, 6f))
+        root.addView(hint)
+        root.addView(UiKit.button(this, "取消", false) {
+            generateJob?.cancel()
+            removePanel()
+        })
+        showPanel(root, focusable = false)
+    }
+
+    private fun showResult(result: Contract.GenerateResult.Ok) {
+        val root = panelRoot()
+        header("灵感续 · 3 条候选", root)
+        val meta = LinearLayout(this)
+        meta.orientation = LinearLayout.HORIZONTAL
+        meta.gravity = Gravity.CENTER_VERTICAL
+        if (result.degraded) {
+            val badge = UiKit.label(this, "降级补足", 11f, UiKit.WARN)
+            badge.setPadding(UiKit.dp(this, 8f), UiKit.dp(this, 3f), UiKit.dp(this, 8f), UiKit.dp(this, 3f))
+            badge.background = UiKit.round(UiKit.CARD, 10f, UiKit.WARN, 1f)
+            meta.addView(badge)
+        }
+        val info = UiKit.label(
+            this,
+            "req " + result.reqId + " · " + result.elapsedMs + "ms · 点按写入，长按只复制",
+            11f,
+            UiKit.SUB,
+        )
+        info.setPadding(UiKit.dp(this, 6f), 0, 0, 0)
+        meta.addView(info)
+        root.addView(meta)
+
+        val list = LinearLayout(this)
+        list.orientation = LinearLayout.VERTICAL
+        list.setPadding(0, UiKit.dp(this, 8f), 0, 0)
+        result.candidates.forEachIndexed { index, c -> list.addView(card(index, c)) }
+        val scroll = ScrollView(this)
+        scroll.addView(list)
+        root.addView(scroll)
+
+        val actions = LinearLayout(this)
+        actions.orientation = LinearLayout.HORIZONTAL
+        actions.setPadding(0, UiKit.dp(this, 8f), 0, 0)
+        actions.addView(UiKit.button(this, "换一批", false) { startGenerate("") })
+        actions.addView(UiKit.spacer(this, 8f))
+        actions.addView(UiKit.button(this, "关闭", false) { removePanel() })
+        root.addView(actions)
+        showPanel(root, focusable = false)
+    }
+
+    private fun card(index: Int, c: Contract.Candidate): View {
+        val row = LinearLayout(this)
+        row.orientation = LinearLayout.VERTICAL
+        row.background = UiKit.round(UiKit.CARD, 12f, UiKit.STROKE, 1f)
+        val pad = UiKit.dp(this, 12f)
+        row.setPadding(pad, pad, pad, pad)
+        val lp = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+        lp.topMargin = UiKit.dp(this, 6f)
+        row.layoutParams = lp
+        row.addView(UiKit.label(this, "候选 " + (index + 1), 11f, UiKit.ACCENT_DIM))
+        val body = UiKit.label(this, c.text, 15f, UiKit.INK)
+        body.setLineSpacing(UiKit.dp(this, 3f).toFloat(), 1f)
+        body.setPadding(0, UiKit.dp(this, 4f), 0, 0)
+        row.addView(body)
+        row.isClickable = true
+        row.setOnClickListener { insert(c) }
+        row.setOnLongClickListener {
+            copyOnly(c.text)
+            true
+        }
+        return row
+    }
+
+    private fun showFail(f: Contract.GenerateResult.Fail) {
+        val root = panelRoot()
+        header("灵感续 · 没拿到 3 条", root)
+        val code = UiKit.label(this, f.code, 12f, UiKit.WARN)
+        code.setPadding(0, UiKit.dp(this, 8f), 0, 0)
+        root.addView(code)
+        val zh = UiKit.label(this, f.messageZh, 14f, UiKit.INK)
+        zh.setPadding(0, UiKit.dp(this, 4f), 0, 0)
+        root.addView(zh)
+        if (f.nextZh.isNotBlank()) {
+            val next = UiKit.label(this, f.nextZh, 12f, UiKit.SUB)
+            next.setPadding(0, UiKit.dp(this, 2f), 0, 0)
+            root.addView(next)
+        }
+        if (f.partial.isNotEmpty()) {
+            val list = LinearLayout(this)
+            list.orientation = LinearLayout.VERTICAL
+            list.setPadding(0, UiKit.dp(this, 8f), 0, 0)
+            f.partial.forEachIndexed { i, c -> list.addView(card(i, c)) }
+            root.addView(list)
+        }
+        val actions = LinearLayout(this)
+        actions.orientation = LinearLayout.HORIZONTAL
+        actions.setPadding(0, UiKit.dp(this, 8f), 0, 0)
+        actions.addView(UiKit.button(this, "再试一次", true) { startGenerate("") })
+        actions.addView(UiKit.spacer(this, 8f))
+        if (f.code == "MW-E140") {
+            actions.addView(UiKit.button(this, "去开启无障碍", false) { openAccessibilitySettings() })
+            actions.addView(UiKit.spacer(this, 8f))
+        }
+        actions.addView(UiKit.button(this, "关闭", false) { removePanel() })
+        root.addView(actions)
+        showPanel(root, focusable = false)
+    }
+
+    private fun showError(code: String) {
+        val pair = MwErrors.render(code)
+        showFail(Contract.GenerateResult.Fail(code, pair.first, pair.second, emptyList()))
+    }
+
+    private fun showPromptPanel() {
+        val root = panelRoot()
+        header("灵感续 · 这次想写什么", root)
+        val input = EditText(this)
+        input.hint = "一句话提示（可留空，最长 120 字）"
+        input.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+        input.setTextColor(UiKit.INK)
+        input.setHintTextColor(UiKit.SUB)
+        input.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
+        input.maxLines = 3
+        input.background = UiKit.round(UiKit.CARD, 10f, UiKit.STROKE, 1f)
+        val ip = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+        ip.topMargin = UiKit.dp(this, 8f)
+        input.layoutParams = ip
+        input.setPadding(UiKit.dp(this, 10f), UiKit.dp(this, 8f), UiKit.dp(this, 10f), UiKit.dp(this, 8f))
+        root.addView(input)
+
+        val chips = LinearLayout(this)
+        chips.orientation = LinearLayout.HORIZONTAL
+        chips.setPadding(0, UiKit.dp(this, 8f), 0, 0)
+        generator.styles().forEach { s ->
+            val chip = UiKit.chip(this, generator.styleLabel(s), s == currentStyle) {
+                currentStyle = s
+                showPromptPanel()
+            }
+            val clp = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+            clp.rightMargin = UiKit.dp(this, 6f)
+            chips.addView(chip, clp)
+        }
+        root.addView(chips)
+
+        val actions = LinearLayout(this)
+        actions.orientation = LinearLayout.HORIZONTAL
+        actions.setPadding(0, UiKit.dp(this, 10f), 0, 0)
+        actions.addView(UiKit.button(this, "生成", true) {
+            val p = input.text?.toString()?.trim()?.take(120) ?: ""
+            startGenerate(p)
+        })
+        actions.addView(UiKit.spacer(this, 8f))
+        actions.addView(UiKit.button(this, "取消", false) { removePanel() })
+        root.addView(actions)
+        showPanel(root, focusable = true)
+        input.requestFocus()
+    }
+
+    // ---------- 生成与回填 ----------
+
+    private fun startGenerate(prompt: String) {
+        reloadConfig()
+        if (!ReaderService.isConnected()) {
+            showError("MW-E140")
+            return
+        }
+        val reader = ReaderService.instance
+        if (reader == null) {
+            showError("MW-E140")
+            return
+        }
+        val read = reader.readContext(cfg.contextChars)
+        if (!read.ok) {
+            showError(read.code)
+            return
+        }
+        val style = currentStyle
+        val extra = cfg.str("system_extra")
+        val context = read.context
+        generateJob?.cancel()
+        showLoading(prompt)
+        generateJob = scope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching { generator.generate(context, style, prompt) }.getOrNull()
+            }
+            if (result == null) {
+                val pair = MwErrors.render("MW-E999", mapOf("detail" to "generator crashed"))
+                showFail(Contract.GenerateResult.Fail("MW-E999", pair.first, pair.second, emptyList()))
+                return@launch
+            }
+            when (result) {
+                is Contract.GenerateResult.Ok -> {
+                    candidates = result.candidates
+                    log.i("ui", "req_id=" + result.reqId + " ok n=" + result.candidates.size + " degraded=" + result.degraded)
+                    showResult(result)
+                }
+                is Contract.GenerateResult.Fail -> {
+                    log.e("ui", "gen failed code=" + result.code)
+                    showFail(result)
+                }
+            }
+        }
+    }
+
+    private fun insert(c: Contract.Candidate) {
+        val reader = ReaderService.instance
+        if (reader == null) {
+            showError("MW-E140")
+            return
+        }
+        val res = reader.writeBack(c.text, cfg.appendAtCursor)
+        log.i("insert", "mode=" + res.mode + " ok=" + res.ok + " code=" + res.code)
+        Toast.makeText(this, res.message, Toast.LENGTH_SHORT).show()
+        if (res.ok) removePanel()
+    }
+
+    private fun copyOnly(text: String) {
+        runCatching {
+            val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+            cm.setPrimaryClip(ClipData.newPlainText("MuseWrite", text))
+            toast("已复制这一条")
+        }
+    }
+
+    // ---------- 外部跳转 ----------
+
+    private fun openSettings() {
+        startActivity(Intent(this, SettingsActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    }
+
+    private fun openAccessibilitySettings() {
+        startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    }
+
+    private fun toast(msg: String) {
+        Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+    }
+}

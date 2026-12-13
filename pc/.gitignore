@@ -1,0 +1,6 @@
+# 打包产物与临时文件
+dist/
+build/
+*.spec
+__pycache__/
+*.pyc

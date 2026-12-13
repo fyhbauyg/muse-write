@@ -1,0 +1,81 @@
+package com.congge.musewrite.core
+
+import android.content.Context
+import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+/**
+ * CONTRACT §8：日志按天切文件，超 log_keep_days 删除；I4 红线 —— api_key / Authorization 落盘前统一打码。
+ */
+class MwLog(private val ctx: Context, @Volatile var cfg: MwConfig) {
+
+    private val lock = Any()
+    private val stamp = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSSXXX", Locale.CHINA)
+    private val dayFmt = SimpleDateFormat("yyyyMMdd", Locale.CHINA)
+
+    fun dir(): File {
+        val custom = cfg.str("log_dir")
+        val base = if (custom.isNotBlank()) File(custom) else File(ctx.getExternalFilesDir(null) ?: ctx.filesDir, "logs")
+        if (!base.exists()) base.mkdirs()
+        return base
+    }
+
+    fun e(tag: String, msg: String) = write("ERROR", tag, msg)
+    fun w(tag: String, msg: String) = write("WARN", tag, msg)
+    fun i(tag: String, msg: String) = write("INFO", tag, msg)
+    fun d(tag: String, msg: String) = write("DEBUG", tag, msg)
+
+    private fun levelValue(level: String): Int = when (level.uppercase(Locale.US)) {
+        "ERROR" -> 3
+        "WARN" -> 2
+        "INFO" -> 1
+        else -> 0
+    }
+
+    private fun write(level: String, tag: String, msg: String) {
+        if (!cfg.bool("log_enabled")) return
+        val threshold = when (cfg.str("log_level")) {
+            "error" -> 3
+            "warn" -> 2
+            "debug" -> 0
+            else -> 1
+        }
+        if (levelValue(level) < threshold) return
+        val line = stamp.format(Date()) + " " + level + "  [" + tag + "] " + redact(msg) + "\n"
+        synchronized(lock) {
+            runCatching {
+                val d = dir()
+                val f = File(d, "musewrite-" + dayFmt.format(Date()) + ".log")
+                if (f.exists() && f.length() > 10L * 1024 * 1024) {
+                    val old = File(d, f.name + ".1")
+                    if (old.exists()) old.delete()
+                    f.renameTo(old)
+                }
+                f.appendText(line, Charsets.UTF_8)
+                prune(d)
+            }
+        }
+    }
+
+    private fun prune(d: File) {
+        val keep = cfg.int("log_keep_days").coerceIn(1, 90)
+        val cutoff = System.currentTimeMillis() - keep * 24L * 3600L * 1000L
+        d.listFiles()?.forEach { f ->
+            if (f.isFile && f.name.startsWith("musewrite-") && f.lastModified() < cutoff) f.delete()
+        }
+    }
+
+    private fun redact(s: String): String {
+        var out = s
+        runCatching {
+            val key = MwConfigStore.apiKey(cfg)
+            if (key.length >= 4) out = out.replace(key, "***")
+        }
+        out = out.replace(Regex("(?i)(authorization\\s*[:=]\\s*)\\S+"), "$1***")
+        out = out.replace(Regex("(?i)(bearer\\s+)\\S+"), "$1***")
+        out = out.replace(Regex("(?i)(\"?(?:api[_-]?key|token|secret|password)\"?\\s*[:=]\\s*\"?)[^\"\\s,}]+"), "$1***")
+        return out
+    }
+}

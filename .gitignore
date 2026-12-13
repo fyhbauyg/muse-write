@@ -1,0 +1,33 @@
+# 构建产物
+pc/dist/
+pc/build/
+pc/*.spec
+android/app/build/
+android/.gradle/
+android/build/
+.gradle/
+build/
+
+# 密钥与签名（一律不提交）
+*.jks
+*.keystore
+keystore.properties
+local.properties
+
+# QA 证据与临时物（含设备序列号、个人路径、日志）
+qa/logs/
+qa/tmp/
+qa/shots/
+*.log
+*.db
+
+# Python / Node
+__pycache__/
+*.pyc
+node_modules/
+
+# 本机运行期文件
+*.exe
+*.apk
+ai_relay.config.json
+config.json

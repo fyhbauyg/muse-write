@@ -1,0 +1,158 @@
+package com.congge.musewrite.core
+
+import android.content.Context
+import kotlinx.coroutines.suspendCancellableCoroutine
+import okhttp3.Call
+import okhttp3.Callback
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.IOException
+import java.net.ConnectException
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
+import java.util.concurrent.TimeUnit
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
+
+/** 带错误码的模型调用异常（code 见 CONTRACT §7）。 */
+class LlmException(
+    val code: String,
+    val vars: Map<String, String> = emptyMap(),
+    val retryable: Boolean = true,
+    val httpStatus: Int = 0,
+) : Exception(code)
+
+/** CONTRACT §3.1：OpenAI 兼容 /chat/completions，n:1，stream:false，Bearer 取不到就不发。 */
+class HttpLlmClient(private val ctx: Context, private val cfg: MwConfig, private val log: MwLog) {
+
+    private val client: OkHttpClient = OkHttpClient.Builder()
+        .connectTimeout(cfg.int("connect_timeout_ms").toLong(), TimeUnit.MILLISECONDS)
+        .readTimeout(cfg.int("request_timeout_ms").toLong(), TimeUnit.MILLISECONDS)
+        .writeTimeout(cfg.int("request_timeout_ms").toLong(), TimeUnit.MILLISECONDS)
+        .retryOnConnectionFailure(false)
+        .build()
+
+    fun baseUrl(): String {
+        val ep = cfg.str("endpoint").trim().trimEnd('/')
+        return if (ep.endsWith("/chat/completions")) ep.removeSuffix("/chat/completions") else ep.substringBeforeLast('/', ep)
+    }
+
+    fun checkEndpoint(): String? = ConfigValidator.validate(cfg)
+
+    private fun applyHeaders(b: Request.Builder) {
+        b.header("Content-Type", "application/json")
+        b.header("User-Agent", "MuseWrite/1.0 (android)")
+        val key = MwConfigStore.apiKey(cfg)
+        if (key.isNotEmpty()) b.header("Authorization", "Bearer " + key)
+        val extra = cfg.str("request_extra_headers").trim()
+        if (extra.startsWith("{")) {
+            runCatching { JSONObject(extra) }.getOrNull()?.let { o ->
+                val keys = o.keys()
+                while (keys.hasNext()) {
+                    val k = keys.next()
+                    val lower = k.lowercase()
+                    if (lower == "authorization" || lower == "content-type") continue
+                    val v = o.optString(k, "")
+                    if (k.isNotBlank()) b.header(k, v)
+                }
+            }
+        }
+    }
+
+    suspend fun chat(system: String, user: String, temperature: Float, maxTokens: Int): String {
+        checkEndpoint()?.let { throw LlmException(it, emptyMap(), false) }
+        val messages = JSONArray()
+            .put(JSONObject().put("role", "system").put("content", system))
+            .put(JSONObject().put("role", "user").put("content", user))
+        val payload = JSONObject()
+            .put("model", cfg.str("model"))
+            .put("messages", messages)
+            .put("temperature", temperature.toDouble())
+            .put("top_p", cfg.float("top_p").toDouble())
+            .put("max_tokens", maxTokens)
+            .put("stream", false)
+            .put("n", 1)
+            .toString()
+        val req = Request.Builder()
+            .url(cfg.str("endpoint"))
+            .apply { applyHeaders(this) }
+            .post(payload.toRequestBody("application/json".toMediaType()))
+            .build()
+        log.d("llm", "POST " + cfg.str("endpoint") + " model=" + cfg.str("model") + " max_tokens=" + maxTokens)
+        val text = execute(req)
+        val json = runCatching { JSONObject(text) }.getOrNull()
+            ?: throw LlmException("MW-E120", emptyMap(), true)
+        val choices = json.optJSONArray("choices")
+        val first = if (choices != null && choices.length() > 0) choices.optJSONObject(0) else null
+        val content = first?.optJSONObject("message")?.optString("content") ?: ""
+        if (content.isNotBlank()) return content
+        val legacy = first?.optString("text") ?: ""
+        if (legacy.isNotBlank()) return legacy
+        throw LlmException("MW-E120", emptyMap(), true)
+    }
+
+    /** GET {base}/models 填充模型下拉；取不到时设置页允许手填。 */
+    suspend fun listModels(): List<String> {
+        checkEndpoint()?.let { throw LlmException(it, emptyMap(), false) }
+        val url = baseUrl().trimEnd('/') + "/models"
+        val req = Request.Builder().url(url).apply { applyHeaders(this) }.get().build()
+        val text = execute(req)
+        val arr = runCatching { JSONObject(text).optJSONArray("data") }.getOrNull() ?: return emptyList()
+        val out = ArrayList<String>()
+        for (i in 0 until arr.length()) {
+            val id = arr.optJSONObject(i)?.optString("id") ?: continue
+            if (id.isNotBlank()) out.add(id)
+        }
+        return out
+    }
+
+    private suspend fun execute(req: Request): String {
+        val call = client.newCall(req)
+        val response: Response = suspendCancellableCoroutine { cont ->
+            cont.invokeOnCancellation { runCatching { call.cancel() } }
+            call.enqueue(object : Callback {
+                override fun onFailure(c: Call, e: IOException) {
+                    if (cont.isActive) cont.resumeWithException(mapIo(e))
+                }
+
+                override fun onResponse(c: Call, r: Response) {
+                    if (cont.isActive) cont.resume(r) else r.close()
+                }
+            })
+        }
+        return response.use { r ->
+            val code = r.code
+            val body = r.body?.string() ?: ""
+            if (code in 200..299) body else throw httpError(code, body)
+        }
+    }
+
+    private fun mapIo(e: IOException): LlmException {
+        val endpoint = cfg.str("endpoint")
+        val timeoutSec = (cfg.int("request_timeout_ms") / 1000).toString()
+        return when (e) {
+            is SocketTimeoutException -> LlmException("MW-E110", mapOf("timeout" to timeoutSec), true)
+            is ConnectException -> LlmException("MW-E101", mapOf("endpoint" to endpoint), true)
+            is UnknownHostException -> LlmException("MW-E101", mapOf("endpoint" to endpoint), true)
+            else -> LlmException("MW-E101", mapOf("endpoint" to endpoint), true)
+        }
+    }
+
+    private fun httpError(status: Int, body: String): LlmException {
+        val snippet = body.take(160)
+        log.w("llm", "http " + status + " body=" + snippet)
+        return when {
+            status == 401 -> LlmException("MW-E102", emptyMap(), false, status)
+            status == 403 -> LlmException("MW-E103", emptyMap(), false, status)
+            status == 404 -> LlmException("MW-E104", emptyMap(), false, status)
+            status == 429 -> LlmException("MW-E111", emptyMap(), true, status)
+            status >= 500 -> LlmException("MW-E112", emptyMap(), true, status)
+            else -> LlmException("MW-E999", mapOf("detail" to ("HTTP " + status)), true, status)
+        }
+    }
+}

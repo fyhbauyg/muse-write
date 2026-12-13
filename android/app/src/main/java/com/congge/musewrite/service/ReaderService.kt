@@ -1,0 +1,266 @@
+package com.congge.musewrite.service
+
+import android.accessibilityservice.AccessibilityService
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityNodeInfo
+import com.congge.musewrite.core.ContextWindow
+import com.congge.musewrite.core.MwConfigStore
+import com.congge.musewrite.core.MwErrors
+import com.congge.musewrite.core.MwLog
+
+/**
+ * CONTRACT §4.2：读焦点 Editable 的文本与光标位，ACTION_SET_TEXT 优先回填，剪贴板兜底。
+ * 自己触发的 TYPE_VIEW_TEXT_CHANGED 必须忽略，避免递归采集。
+ */
+class ReaderService : AccessibilityService() {
+
+    data class Target(val node: AccessibilityNodeInfo, val text: String, val selStart: Int, val selEnd: Int)
+
+    data class ReadResult(val ok: Boolean, val context: String, val code: String)
+
+    data class WriteResult(val ok: Boolean, val mode: String, val code: String, val message: String)
+
+    companion object {
+        @Volatile
+        var instance: ReaderService? = null
+            private set
+
+        @Volatile
+        var connected: Boolean = false
+            private set
+
+        fun isConnected(): Boolean = connected && instance != null
+    }
+
+    private val handler = Handler(Looper.getMainLooper())
+    private var lastEditable: AccessibilityNodeInfo? = null
+    private var log: MwLog? = null
+
+    @Volatile
+    private var suppressSelfEvents = false
+
+    override fun onServiceConnected() {
+        super.onServiceConnected()
+        instance = this
+        connected = true
+        logger().i("a11y", "service connected")
+    }
+
+    override fun onDestroy() {
+        instance = null
+        connected = false
+        super.onDestroy()
+    }
+
+    override fun onInterrupt() = Unit
+
+    private fun logger(): MwLog {
+        val existing = log
+        if (existing != null) return existing
+        val created = MwLog(this, MwConfigStore.load(this))
+        log = created
+        return created
+    }
+
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        if (event == null) return
+        if (suppressSelfEvents) return
+        val pkg = event.packageName?.toString() ?: return
+        if (pkg == packageName) return
+        when (event.eventType) {
+            AccessibilityEvent.TYPE_VIEW_FOCUSED,
+            AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED,
+            AccessibilityEvent.TYPE_VIEW_TEXT_SELECTION_CHANGED,
+            AccessibilityEvent.TYPE_VIEW_CLICKED,
+            -> {
+                val source = event.source ?: return
+                if (isEditableNode(source)) rememberEditable(source)
+            }
+            else -> Unit
+        }
+    }
+
+    private fun isEditableNode(node: AccessibilityNodeInfo): Boolean =
+        node.isEditable || node.className?.toString()?.contains("EditText") == true
+
+    private fun rememberEditable(node: AccessibilityNodeInfo) {
+        runCatching {
+            val copy = AccessibilityNodeInfo.obtain(node)
+            lastEditable?.let { runCatching { it.recycle() } }
+            lastEditable = copy
+        }
+    }
+
+    /** 候选根节点：活动窗口 + 所有交互窗口（部分 ROM 的编辑器在独立窗口里）。 */
+    private fun roots(): List<AccessibilityNodeInfo> {
+        val out = ArrayList<AccessibilityNodeInfo>()
+        runCatching { rootInActiveWindow }.getOrNull()?.let { out.add(it) }
+        runCatching {
+            windows?.forEach { w ->
+                w.root?.let { if (!out.contains(it)) out.add(it) }
+            }
+        }
+        return out
+    }
+
+    /**
+     * 在窗口树里挑最像「正在续写的输入框」的节点：
+     * 打分 = 聚焦(4) + 有正文(2) + 有光标位(1)，同分取文本更长者。
+     * 小米便签这类界面里标题框和正文框都是 EditText，只按「第一个」会拿到空标题框。
+     */
+    private fun findEditable(root: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+        val queue = ArrayDeque<AccessibilityNodeInfo>()
+        queue.add(root)
+        var guard = 0
+        var best: AccessibilityNodeInfo? = null
+        var bestScore = -1
+        var bestLen = -1
+        while (queue.isNotEmpty() && guard < 400) {
+            guard++
+            val node = queue.removeFirst()
+            if (isEditableNode(node)) {
+                val text = runCatching { node.text?.toString() ?: "" }.getOrDefault("")
+                var score = 0
+                // 有正文的一律优先：小米便签的标题框也是 EditText，且常常是聚焦的那个
+                if (text.isNotEmpty()) score += 10
+                if (runCatching { node.isFocused }.getOrDefault(false)) score += 4
+                val hasCaret = runCatching { node.textSelectionStart >= 0 }.getOrDefault(false)
+                if (hasCaret) score += 1
+                logger().d(
+                    "a11y",
+                    "candidate " + node.className + " len=" + text.length + " score=" + score,
+                )
+                if (score > bestScore || (score == bestScore && text.length > bestLen)) {
+                    best = node
+                    bestScore = score
+                    bestLen = text.length
+                }
+            }
+            for (i in 0 until node.childCount) {
+                val child = runCatching { node.getChild(i) }.getOrNull() ?: continue
+                if (child != null) queue.add(child)
+            }
+        }
+        return best
+    }
+
+    private fun toTarget(node: AccessibilityNodeInfo): Target {
+        val text = runCatching { node.text?.toString() ?: "" }.getOrDefault("")
+        var start = -1
+        var end = -1
+        runCatching {
+            start = node.textSelectionStart
+            end = node.textSelectionEnd
+        }
+        if (start < 0 || start > text.length) start = text.length
+        if (end < 0 || end > text.length) end = start
+        return Target(node, text, start, end)
+    }
+
+    fun currentTarget(): Target? {
+        val list = roots()
+        var diagnostics = StringBuilder()
+        for (root in list) {
+            val editable = findEditable(root)
+            if (editable != null) {
+                val focused = editable.isFocused
+                diagnostics.append(root.packageName).append(":editable:").append(if (focused) "focused" else "unfocused").append(";")
+                logger().d("a11y", "target found " + diagnostics)
+                return toTarget(editable)
+            }
+            diagnostics.append(root.packageName).append(":none;")
+        }
+        val last = lastEditable
+        if (last != null) {
+            val alive = runCatching { last.refresh() && isEditableNode(last) }.getOrDefault(false)
+            if (alive) {
+                logger().d("a11y", "target from cache " + diagnostics)
+                return toTarget(last)
+            }
+        }
+        logger().w("a11y", "no editable target; roots=" + list.size + " detail=" + diagnostics)
+        return null
+    }
+
+    /** 读光标前上文（§2.1），失败给出 MW-E141 / MW-E160。 */
+    fun readContext(contextChars: Int): ReadResult {
+        val target = currentTarget() ?: return ReadResult(false, "", "MW-E141")
+        val ctx = ContextWindow.extract(target.text, target.selStart, contextChars)
+        if (ctx.trim().length < 4) return ReadResult(false, "", "MW-E160")
+        logger().d("a11y", "read ctx_chars=" + ctx.length + " sel=" + target.selStart + "/" + target.text.length)
+        return ReadResult(true, ctx, "")
+    }
+
+    /**
+     * 回填：ACTION_SET_TEXT + ACTION_SET_SELECTION -> ACTION_FOCUS 重试 -> 剪贴板 + ACTION_PASTE -> MW-E142。
+     */
+    fun writeBack(candidate: String, appendAtCursor: Boolean): WriteResult {
+        val target = currentTarget() ?: return WriteResult(false, "none", "MW-E141", MwErrors.render("MW-E141").first)
+        val text = target.text
+        val start = target.selStart.coerceIn(0, text.length)
+        val end = target.selEnd.coerceIn(start, text.length)
+        val newText: String
+        val caret: Int
+        if (appendAtCursor) {
+            newText = text.substring(0, start) + candidate + text.substring(end)
+            caret = start + candidate.length
+        } else {
+            newText = text + candidate
+            caret = newText.length
+        }
+        suppressSelfEvents = true
+        try {
+            val bundle = Bundle()
+            bundle.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, newText)
+            var ok = runCatching { target.node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, bundle) }.getOrDefault(false)
+            if (!ok) {
+                runCatching { target.node.performAction(AccessibilityNodeInfo.ACTION_FOCUS) }
+                ok = runCatching { target.node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, bundle) }.getOrDefault(false)
+            }
+            if (ok) {
+                moveCaret(target.node, caret)
+                logger().i("insert", "set_text ok caret=" + caret)
+                return WriteResult(true, "set_text", "", "已写入输入框")
+            }
+            copyToClipboard(candidate)
+            var pasted = runCatching {
+                target.node.performAction(AccessibilityNodeInfo.ACTION_FOCUS) &&
+                    target.node.performAction(AccessibilityNodeInfo.ACTION_PASTE)
+            }.getOrDefault(false)
+            if (!pasted) {
+                runCatching { target.node.performAction(AccessibilityNodeInfo.ACTION_FOCUS) }
+                pasted = runCatching { target.node.performAction(AccessibilityNodeInfo.ACTION_PASTE) }.getOrDefault(false)
+            }
+            if (pasted) {
+                logger().w("insert", "paste fallback")
+                return WriteResult(true, "paste", "", "已粘贴到输入框")
+            }
+            logger().e("insert", "set_text + paste both failed")
+            return WriteResult(false, "clipboard", "MW-E142", MwErrors.render("MW-E142").first)
+        } finally {
+            handler.postDelayed({ suppressSelfEvents = false }, 600L)
+        }
+    }
+
+    private fun moveCaret(node: AccessibilityNodeInfo, caret: Int) {
+        runCatching {
+            val b = Bundle()
+            b.putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_START_INT, caret)
+            b.putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_END_INT, caret)
+            node.performAction(AccessibilityNodeInfo.ACTION_SET_SELECTION, b)
+        }
+    }
+
+    fun copyToClipboard(text: String) {
+        runCatching {
+            val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+            cm.setPrimaryClip(ClipData.newPlainText("MuseWrite", text))
+        }
+    }
+}

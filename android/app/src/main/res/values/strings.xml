@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">灵感续</string>
+    <string name="settings_title">灵感续 · 设置</string>
+    <string name="accessibility_label">灵感续 · 读文与回填</string>
+    <string name="accessibility_desc">读取当前输入框里的上文和光标位置，把选中的续写候选写回输入框。仅在用户主动触发时读取，不采集其他内容。</string>
+    <string name="notif_channel_name">悬浮球常驻</string>
+    <string name="notif_channel_desc">保持悬浮球与常驻通知按钮存活</string>
+    <string name="notif_title">灵感续 悬浮球运行中</string>
+    <string name="notif_text">点按悬浮球生成三条候选</string>
+    <string name="notif_action_generate">续写</string>
+    <string name="notif_action_style">换风格</string>
+    <string name="notif_action_toggle">收起球</string>
+</resources>

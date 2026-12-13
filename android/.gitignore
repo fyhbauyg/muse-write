@@ -1,0 +1,14 @@
+# 本地签名与密钥：绝不提交
+keystore.properties
+*.jks
+*.keystore
+keystore/
+
+# 构建产物
+.gradle/
+build/
+app/build/
+local.properties
+.idea/
+*.iml
+captures/
