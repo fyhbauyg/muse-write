@@ -6,9 +6,10 @@ package com.congge.musewrite.core
  */
 object CfgHints {
 
-    val PERSON_VALUES = listOf("auto", "third_limited", "third_omniscient", "first", "second")
+    val PERSON_VALUES = listOf("auto", "third_objective", "third_limited", "third_omniscient", "first", "second")
     val PERSON_LABELS = listOf(
         "自动（跟随风格预设）",
+        "第三人称客观（摄像机视角，谁的心理都不写）",
         "第三人称限知（只写主角看到听到的）",
         "第三人称全知（其他人物的心思也能写）",
         "第一人称「我」",
@@ -24,6 +25,8 @@ object CfgHints {
     )
 
     private fun personText(v: String): String = when (v) {
+        "third_objective" -> "第三人称客观（摄像机视角）：像摄影机一样只写外部可观察的动作、表情、场景和对话；" +
+            "不进入任何人物（包括主角）的内心，不写「他想」「他感到」「他知道」这类句子。"
         "third_limited" -> "第三人称限知：只写主角能看到听到感知到的，不越界写别人心里想什么。"
         "third_omniscient" -> "第三人称全知：可以写其他人物的内心和全局状况。"
         "first" -> "第一人称：用「我」来叙述。"

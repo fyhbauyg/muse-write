@@ -126,6 +126,8 @@ object StylePicker {
         "first_baimiao", "first_inner" -> "first"
         "second_person" -> "second"
         "third_omniscient_classic" -> "third_omniscient"
+        // 白描/冷冽/动作档本来就是「禁心理 + 只写外部动作」，最贴合客观视角
+        "third_limited_baimiao", "third_limited_lenglie", "third_limited_action" -> "third_objective"
         else -> "third_limited"
     }
 
