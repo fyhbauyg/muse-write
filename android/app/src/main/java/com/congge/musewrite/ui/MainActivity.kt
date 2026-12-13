@@ -111,6 +111,12 @@ class MainActivity : Activity() {
             }
         })
         actions2.addView(UiKit.spacer(this, 8f))
+        actions2.addView(UiKit.button(this, "小米自启动", false) { openMiuiAutostart() })
+        actions2.addView(UiKit.button(this, "修复无障碍", false) {
+            val ok = com.congge.musewrite.core.PermsHelper.ensureAccessibility(this)
+            toast(if (ok) "无障碍已打开" else "改不动，去系统设置里手动开")
+            refresh()
+        })
         actions2.addView(UiKit.button(this, "设置", false) {
             startActivity(Intent(this, SettingsActivity::class.java))
         })
@@ -207,6 +213,25 @@ class MainActivity : Activity() {
             val intent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:" + Uri.encode("*#*#784784#*#*")))
             startActivity(intent)
         }.onFailure { toast("拨号盘打不开，请手动输入 *#*#784784#*#*") }
+    }
+
+    /** 小米/红米：自启动开关没开，开机广播会被拦，这里直接跳到对应设置页。 */
+    private fun openMiuiAutostart() {
+        val candidates = listOf(
+            "com.miui.securitycenter/com.miui.permcenter.autostart.AutoStartManagementActivity",
+            "com.miui.securitycenter/.autostart.AutoStartManagementActivity",
+            "com.miui.powerkeeper/.ui.HiddenAppsConfigActivity"
+        )
+        for (c in candidates) {
+            val parts = c.split("/")
+            if (parts.size != 2) continue
+            val cn = android.content.ComponentName(parts[0], if (parts[1].startsWith(".")) parts[0] + parts[1] else parts[1])
+            val i = android.content.Intent()
+            i.component = cn
+            i.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+            if (runCatching { startActivity(i) }.isSuccess) return
+        }
+        toast("没找到小米自启动页，去「设置→应用→灵感续→自启动」手动开")
     }
 
     private fun openAccessibilitySettings() {

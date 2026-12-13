@@ -1,0 +1,127 @@
+package com.congge.musewrite.core
+
+import android.content.Context
+import android.net.ConnectivityManager
+import java.net.Inet4Address
+import java.net.InetSocketAddress
+import java.net.NetworkInterface
+import java.net.Socket
+
+/**
+ * 地址自动探测：手机和电脑不在同一网段、或电脑换了网卡时，192.168.x.y 会失效。
+ * 这里枚举「本机各网段的 .1/.2/.3 + 网关」× 常见端口（8080/8081/80），
+ * 逐个 GET /v1/models，第一个回 200 且能解析出模型名的就是它。
+ */
+object EndpointProbe {
+
+    data class Result(val base: String, val models: List<String>)
+
+    private val COMMON_PORTS = listOf(8080, 8081, 80)
+
+    fun probe(ctx: Context, apiKey: String, log: MwLog): Result? {
+        val current = runCatching {
+            MwConfigStore.load(ctx).str("endpoint")
+        }.getOrDefault("")
+        val hosts = LinkedHashSet<String>()
+        hostOf(current)?.let { hosts.add(it) }
+        localSubnetHosts().forEach { hosts.add(it) }
+        gatewayHost(ctx)?.let { hosts.add(it) }
+        val ports = LinkedHashSet<Int>()
+        portOf(current)?.let { ports.add(it) }
+        ports.addAll(COMMON_PORTS)
+
+        log.d("probe", "候选 " + hosts.joinToString(",") + " 端口 " + ports.joinToString(","))
+        for (h in hosts) {
+            for (p in ports) {
+                val base = "http://" + h + ":" + p
+                val models = tryModels(base, apiKey, log) ?: continue
+                if (models.isNotEmpty()) {
+                    log.i("probe", "采用 " + base + " models=" + models.joinToString(","))
+                    return Result(base, models)
+                }
+            }
+        }
+        log.w("probe", "全部候选都没通")
+        return null
+    }
+
+    /** 直接查 /v1/models；兼容 OpenAI 的 data[].id 与本机 llama 的 models[].name。 */
+    fun tryModels(base: String, apiKey: String, log: MwLog): List<String>? {
+        val url = base.trimEnd('/') + "/v1/models"
+        val out = StringBuilder()
+        val code = httpGet(url, apiKey, out)
+        if (code !in 200..299) {
+            log.d("probe", url + " -> " + code)
+            return null
+        }
+        return parseModelIds(out.toString())
+    }
+
+    fun parseModelIds(text: String): List<String> {
+        val root = runCatching { org.json.JSONObject(text) }.getOrNull() ?: return emptyList()
+        for (key in listOf("data", "models")) {
+            val arr = root.optJSONArray(key) ?: continue
+            val out = ArrayList<String>()
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val id = o.optString("id").ifBlank { o.optString("name") }.ifBlank { o.optString("model") }
+                if (id.isNotBlank()) out.add(id.trim())
+            }
+            if (out.isNotEmpty()) return out
+        }
+        return emptyList()
+    }
+
+    private fun httpGet(url: String, apiKey: String, sink: StringBuilder): Int {
+        return runCatching {
+            val u = java.net.URL(url)
+            val conn = u.openConnection() as java.net.HttpURLConnection
+            conn.connectTimeout = 1200
+            conn.readTimeout = 2000
+            conn.requestMethod = "GET"
+            if (apiKey.isNotEmpty()) conn.setRequestProperty("Authorization", "Bearer " + apiKey)
+            val code = conn.responseCode
+            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+            stream?.use { sink.append(it.readBytes().toString(Charsets.UTF_8)) }
+            conn.disconnect()
+            code
+        }.getOrDefault(-1)
+    }
+
+    private fun localSubnetHosts(): List<String> {
+        val out = ArrayList<String>()
+        runCatching {
+            NetworkInterface.getNetworkInterfaces().toList().forEach { nif ->
+                if (!nif.isUp || nif.isLoopback) return@forEach
+                nif.inetAddresses.toList().forEach { a ->
+                    if (a is Inet4Address && !a.isLoopbackAddress) {
+                        val ip = a.hostAddress ?: return@forEach
+                        val prefix = ip.substringBeforeLast('.', "")
+                        if (prefix.startsWith("192.168.") || prefix.startsWith("10.") ||
+                            prefix.startsWith("172.16.") || prefix.startsWith("172.17.") ||
+                            prefix.startsWith("172.18.") || prefix.startsWith("172.19.")
+                        ) {
+                            for (last in listOf("1", "2", "3", "100")) out.add(prefix + "." + last)
+                        }
+                    }
+                }
+            }
+        }
+        return out
+    }
+
+    private fun gatewayHost(ctx: Context): String? = runCatching {
+        val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        val lp = cm.getLinkProperties(cm.activeNetwork) ?: return null
+        lp.routes.firstOrNull { it.isDefaultRoute && it.gateway != null }?.gateway?.hostAddress
+    }.getOrNull()
+
+    private fun hostOf(url: String): String? = runCatching {
+        java.net.URI(url).host
+    }.getOrNull()
+
+    private fun portOf(url: String): Int? = runCatching {
+        val p = java.net.URI(url).port
+        if (p > 0) p else null
+    }.getOrNull()
+}

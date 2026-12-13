@@ -21,6 +21,8 @@ import android.widget.TextView
 import android.widget.Toast
 import com.congge.musewrite.contract.Channel
 import com.congge.musewrite.core.ConfigValidator
+import com.congge.musewrite.core.EndpointProbe
+import com.congge.musewrite.core.LlmException
 import com.congge.musewrite.core.HttpLlmClient
 import com.congge.musewrite.core.MwConfig
 import com.congge.musewrite.core.MwConfigStore
@@ -101,6 +103,7 @@ class SettingsActivity : Activity() {
         val modelInput = editField(modelRow, "model", "模型名 model", "Qwen3.5", false, weight = true)
         modelRow.addView(UiKit.spacer(this, 8f))
         modelRow.addView(UiKit.button(this, "拉取列表", false) { fetchModels() })
+        modelRow.addView(UiKit.button(this, "自动探测地址", false) { probeEndpoint() })
         root.addView(modelRow)
         editField(root, "api_key", "密钥 api_key（仅来源=config 时生效）", "留空表示不用", false, password = true)
         spinnerField(root, "api_key_source", "密钥来源 api_key_source",
@@ -364,6 +367,35 @@ class SettingsActivity : Activity() {
         }
     }
 
+    private fun showModels(models: List<String>) {
+        AlertDialog.Builder(this@SettingsActivity)
+            .setTitle("选择模型")
+            .setItems(models.toTypedArray()) { _, which ->
+                edits["model"]?.setText(models[which])
+            }
+            .setNegativeButton("取消", null)
+            .show()
+    }
+
+    private fun probeEndpoint() {
+        val next = cfg.copyOf()
+        collect(next)
+        scope.launch {
+            val found = withContext(Dispatchers.IO) {
+                runCatching {
+                    EndpointProbe.probe(this@SettingsActivity, MwConfigStore.apiKey(next), MwLog(this@SettingsActivity, next))
+                }.getOrNull()
+            }
+            if (found == null) {
+                toast("扫描了本机网段和 8080/8081/80，没找到可用的模型服务")
+                return@launch
+            }
+            edits["endpoint"]?.setText(found.base + "/v1/chat/completions")
+            toast("已填好 " + found.base)
+            showModels(found.models)
+        }
+    }
+
     private fun fetchModels() {
         val next = cfg.copyOf()
         collect(next)
@@ -373,22 +405,38 @@ class SettingsActivity : Activity() {
             return
         }
         scope.launch {
+            var failure: String? = null
             val models = withContext(Dispatchers.IO) {
                 runCatching {
                     HttpLlmClient(this@SettingsActivity, next, MwLog(this@SettingsActivity, next)).listModels()
+                }.onFailure { e ->
+                    failure = if (e is LlmException) {
+                        val s = if (e.httpStatus > 0) "（HTTP " + e.httpStatus + "）" else ""
+                        MwErrors.zh(e.code, e.vars) + s
+                    } else {
+                        e.message ?: e.javaClass.simpleName
+                    }
                 }.getOrDefault(emptyList())
             }
             if (models.isEmpty()) {
-                toast("没取到模型列表，可直接手填模型名")
+                // 自动兜底：换网段/换网卡后老地址失效，直接扫一遍本机网段。
+                val found = withContext(Dispatchers.IO) {
+                    runCatching {
+                        EndpointProbe.probe(this@SettingsActivity, MwConfigStore.apiKey(next), MwLog(this@SettingsActivity, next))
+                    }.getOrNull()
+                }
+                if (found != null && found.models.isNotEmpty()) {
+                    edits["endpoint"]?.setText(found.base + "/v1/chat/completions")
+                    toast("已自动改用 " + found.base + "，点「拉取列表」确认")
+                    showModels(found.models)
+                    return@launch
+                }
+                val why = failure
+                toast(if (why == null) "接口没返回任何模型，可直接手填模型名" else "取模型列表失败：" + why)
                 return@launch
             }
-            AlertDialog.Builder(this@SettingsActivity)
-                .setTitle("选择模型")
-                .setItems(models.toTypedArray()) { _, which ->
-                    edits["model"]?.setText(models[which])
-                }
-                .setNegativeButton("取消", null)
-                .show()
+            showModels(models)
+
         }
     }
 

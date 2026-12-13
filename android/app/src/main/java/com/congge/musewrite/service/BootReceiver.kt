@@ -21,16 +21,17 @@ class BootReceiver : BroadcastReceiver() {
         ) return
         val ctx2 = ctx.applicationContext
         try {
+            // 无障碍自愈优先于一切：重启后系统常把它关掉，与悬浮球开关无关。
+            val a11y = runCatching {
+                com.congge.musewrite.core.PermsHelper.ensureAccessibility(ctx2)
+            }.getOrDefault(false)
+            Log.i(TAG, "boot: accessibility ensured=" + a11y)
+            runCatching { com.congge.musewrite.core.A11yHealJob.schedule(ctx2) }
             val cfg = MwConfigStore.load(ctx2)
             if (!cfg.floatBallEnabled) {
                 Log.i(TAG, "boot: float ball disabled in config, skip")
                 return
             }
-            // 无障碍被系统关掉时用 WRITE_SECURE_SETTINGS 自愈（一审 A-7）
-            val a11y = runCatching {
-                com.congge.musewrite.core.PermsHelper.ensureAccessibility(ctx2)
-            }.getOrDefault(false)
-            Log.i(TAG, "boot: accessibility ensured=" + a11y)
             if (!Settings.canDrawOverlays(ctx2)) {
                 Log.w(TAG, "boot: overlay permission missing, skip")
                 return

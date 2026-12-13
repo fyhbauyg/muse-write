@@ -45,6 +45,12 @@
             android:exported="false"
             android:label="@string/settings_title" />
 
+        <!-- 无障碍兜底自愈（周期任务） -->
+        <service
+            android:name=".core.A11yHealJob"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
+
         <!-- 开机 / 更新 / 解锁后自动拉起悬浮球 -->
         <receiver
             android:name=".service.BootReceiver"

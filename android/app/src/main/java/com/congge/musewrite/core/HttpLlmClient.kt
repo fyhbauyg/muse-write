@@ -106,14 +106,41 @@ class HttpLlmClient(private val ctx: Context, private val cfg: MwConfig, private
     /** GET {base}/models 填充模型下拉；取不到时设置页允许手填。 */
     suspend fun listModels(): List<String> {
         checkEndpoint()?.let { throw LlmException(it, emptyMap(), false) }
-        val url = baseUrl().trimEnd('/') + "/models"
-        val req = Request.Builder().url(url).apply { applyHeaders(this) }.get().build()
-        val text = execute(req)
-        val arr = runCatching { JSONObject(text).optJSONArray("data") }.getOrNull() ?: return emptyList()
+        val base = baseUrl().trimEnd('/')
+        val origin = base.replace(Regex("/(v1|api)(/.*)?$"), "")
+        val candidates = linkedSetOf(
+            "$base/models",
+            "$origin/v1/models",
+            "$origin/models"
+        )
+        var lastError: LlmException? = null
+        for (url in candidates) {
+            try {
+                val req = Request.Builder().url(url).apply { applyHeaders(this) }.get().build()
+                log.d("llm", "GET " + url)
+                val text = execute(req)
+                val ids = parseModelIds(text)
+                if (ids.isNotEmpty()) return ids
+            } catch (e: LlmException) {
+                lastError = e
+                log.w("llm", "GET " + url + " 失败: " + e.code + " http=" + e.httpStatus)
+            }
+        }
+        if (lastError != null) throw lastError!!
+        return emptyList()
+    }
+
+    private fun parseModelIds(text: String): List<String> {
+        val root = runCatching { JSONObject(text) }.getOrNull()
+        val arr = root?.optJSONArray("data") ?: root?.optJSONArray("models") ?: runCatching {
+            org.json.JSONArray(text)
+        }.getOrNull() ?: return emptyList()
         val out = ArrayList<String>()
         for (i in 0 until arr.length()) {
-            val id = arr.optJSONObject(i)?.optString("id") ?: continue
-            if (id.isNotBlank()) out.add(id)
+            val id = arr.optJSONObject(i)?.optString("id")
+                ?.ifBlank { arr.optJSONObject(i)?.optString("name") ?: "" }
+                ?: arr.optString(i, "")
+            if (!id.isNullOrBlank()) out.add(id.trim())
         }
         return out
     }

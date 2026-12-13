@@ -48,7 +48,7 @@ class MwConfig(val values: MutableMap<String, Any> = LinkedHashMap()) {
             "endpoint" to "http://127.0.0.1:8080/v1/chat/completions",
             "model" to "Qwen3.5",
             "api_key" to "",
-            "api_key_source" to "env",
+            "api_key_source" to "config",
             "api_key_env" to "MUSEWRITE_API_KEY",
             "request_extra_headers" to "{}",
             "allow_insecure_http" to true,
@@ -158,6 +158,7 @@ object MwConfigStore {
     fun apiKey(cfg: MwConfig): String = when (cfg.str("api_key_source")) {
         "config" -> cfg.str("api_key").trim()
         "env" -> (System.getenv(cfg.str("api_key_env")) ?: "").trim()
+        .ifEmpty { cfg.str("api_key").trim() }
         else -> ""
     }
 
