@@ -154,13 +154,8 @@ object MwConfigStore {
         e.apply()
     }
 
-    /** 密钥来源：config / env / none（I4：只在内存里用，不落日志）。 */
-    fun apiKey(cfg: MwConfig): String = when (cfg.str("api_key_source")) {
-        "config" -> cfg.str("api_key").trim()
-        "env" -> (System.getenv(cfg.str("api_key_env")) ?: "").trim()
-        .ifEmpty { cfg.str("api_key").trim() }
-        else -> ""
-    }
+    /** 只有一把钥匙：设置里填的那个；空着就不发（I4：只在内存里用，不落日志）。 */
+    fun apiKey(cfg: MwConfig): String = cfg.str("api_key").trim()
 
     /** 导出到 App 外部文件目录，格式与 PC 端一致，可直接互拷。 */
     fun exportJson(ctx: Context, cfg: MwConfig): File {
@@ -196,8 +191,6 @@ object ConfigValidator {
         val host = uri.host ?: return "MW-E105"
         if (host.isBlank()) return "MW-E105"
         if (scheme == "http" && !cfg.bool("allow_insecure_http") && !loopback(host)) return "MW-E105"
-        val src = cfg.str("api_key_source")
-        if (src != "config" && src != "env" && src != "none") return "MW-E100"
         return null
     }
 }

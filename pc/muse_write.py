@@ -884,15 +884,8 @@ def models_url(cfg):
 
 
 def resolve_api_key(cfg):
-    source = str(cfg.get("api_key_source") or "env")
-    if source == "config":
-        return str(cfg.get("api_key") or "").strip()
-    if source == "env":
-        name = str(cfg.get("api_key_env") or "MUSEWRITE_API_KEY").strip()
-        if not name:
-            return ""
-        return str(os.environ.get(name, "") or "").strip()
-    return ""
+    """密钥只有一个来源：设置里填的那个；空着就不发 Authorization。"""
+    return str(cfg.get("api_key") or "").strip()
 
 
 def build_headers(cfg, api_key):
@@ -2050,9 +2043,7 @@ FIELD_TABS = [
     ("连接", [
         ("endpoint", "接口地址", "str", "完整的 /v1/chat/completions；8080=不思考，8081=思考"),
         ("model", "模型名", "model", "从 /v1/models 拉取；取不到可直接手填"),
-        ("api_key_source", "密钥来源", "enum", "config=用下面的密钥，env=读环境变量，none=不发 Authorization"),
-        ("api_key", "密钥", "secret", "只有密钥来源=config 时生效；日志里一律打码"),
-        ("api_key_env", "环境变量名", "str", "默认 MUSEWRITE_API_KEY"),
+        ("api_key", "密钥", "secret", "填了就用，留空就不发 Authorization；日志里一律打码"),
         ("request_extra_headers", "追加请求头", "headers", "每行一个：键 = 值；键名不能是 Authorization / Content-Type"),
         ("allow_insecure_http", "允许非环回 http", "bool", "环回地址（127.0.0.1 / localhost）永远允许"),
         ("schema_version", "配置版本", "readonly", "契约固定为 1"),
@@ -3047,11 +3038,8 @@ def selftest(verbose=False):
         check("models_url 推导", models_url(DEFAULT_CONFIG) == "http://127.0.0.1:8080/v1/models", models_url(DEFAULT_CONFIG))
         check("models_url 8081 思考端口", models_url(dict(DEFAULT_CONFIG, endpoint="http://127.0.0.1:8081/v1/chat/completions")) ==
               "http://127.0.0.1:8081/v1/models", models_url(dict(DEFAULT_CONFIG, endpoint="http://127.0.0.1:8081/v1/chat/completions")))
-        os.environ["MUSEWRITE_SELFTEST_KEY"] = "sk-env"
-        check("密钥来自环境变量", resolve_api_key(dict(DEFAULT_CONFIG, api_key_source="env",
-                                                    api_key_env="MUSEWRITE_SELFTEST_KEY")) == "sk-env")
-        check("密钥来自配置", resolve_api_key(dict(DEFAULT_CONFIG, api_key_source="config", api_key="sk-cfg")) == "sk-cfg")
-        check("api_key_source=none 不发密钥", resolve_api_key(dict(DEFAULT_CONFIG, api_key_source="none")) == "")
+        check("密钥直接用配置里那把", resolve_api_key(dict(DEFAULT_CONFIG, api_key="sk-cfg")) == "sk-cfg")
+        check("密钥留空则不发送", resolve_api_key(dict(DEFAULT_CONFIG, api_key="")) == "")
         headers = build_headers(dict(DEFAULT_CONFIG, request_extra_headers={"X-Api-Key": "abc", "Authorization": "bad"}), "sk-1")
         check("请求头带 Bearer", headers.get("Authorization") == "Bearer sk-1", str(headers.get("Authorization")))
         check("追加请求头生效", headers.get("X-Api-Key") == "abc")

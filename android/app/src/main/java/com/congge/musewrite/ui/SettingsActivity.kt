@@ -105,10 +105,8 @@ class SettingsActivity : Activity() {
         modelRow.addView(UiKit.button(this, "拉取列表", false) { fetchModels() })
 
         root.addView(modelRow)
-        editField(root, "api_key", "密钥 api_key（仅来源=config 时生效）", "留空表示不用", false, password = true)
-        spinnerField(root, "api_key_source", "密钥来源 api_key_source",
-            listOf("config", "env", "none"), listOf("配置文件里的 api_key", "环境变量", "不发送 Authorization"))
-        editField(root, "api_key_env", "环境变量名 api_key_env", "MUSEWRITE_API_KEY", false)
+        // 密钥只有一个来源：这里填的那个。填了就发，空着就不发 Authorization。
+        editField(root, "api_key", "密钥 api_key", "留空表示不用", false, password = true)
         switchField(root, "allow_insecure_http", "允许非环回 http://")
 
         // 生成
