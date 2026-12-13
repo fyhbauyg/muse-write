@@ -590,15 +590,26 @@ class FloatBallService : Service() {
         }
         log.i("ui", "触发续写 prompt=" + prompt + " contextChars=" + cfg.contextChars)
         val read = reader.readContext(cfg.contextChars)
-        if (!read.ok) {
-            log.w("ui", "读上文失败 code=" + read.code)
-            showError(read.code)
+        var context = if (read.ok) read.context else ""
+        if (context.isEmpty()) {
+            // 有些编辑器（MT 文本编辑器就是）不把正文暴露给无障碍，只能退一步用剪贴板里的文字当上文
+            val clip = runCatching {
+                val cm = getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                cm.primaryClip?.getItemAt(0)?.coerceToText(this)?.toString().orEmpty()
+            }.getOrDefault("")
+            if (clip.length >= 10) {
+                context = com.congge.musewrite.core.ContextWindow.extract(clip, clip.length, cfg.contextChars)
+                log.i("ui", "无障碍读不到正文，改用剪贴板作上文 len=" + context.length)
+            }
+        }
+        if (context.isEmpty()) {
+            log.w("ui", "读上文失败 code=" + (if (read.ok) "MW-E160" else read.code))
+            showError(if (read.ok) "MW-E160" else read.code)
             return
         }
-        log.i("ui", "上文已取到 len=" + read.context.length)
+        log.i("ui", "上文已取到 len=" + context.length)
         val style = currentStyle
         val extra = cfg.str("system_extra")
-        val context = read.context
         log.i("ui", "style=" + currentStyle + " extraLen=" + extra.length + " 准备发请求")
         generateJob?.cancel()
         runCatching { showLoading(prompt) }.onFailure { log.w("ui", "showLoading 失败 " + it) }

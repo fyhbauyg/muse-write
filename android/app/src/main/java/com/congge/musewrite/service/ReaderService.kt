@@ -132,8 +132,16 @@ class ReaderService : AccessibilityService() {
             if (isEditableNode(node)) {
                 val text = runCatching { node.text?.toString() ?: "" }.getOrDefault("")
                 var score = 0
-                // 有正文的一律优先：小米便签的标题框也是 EditText，且常常是聚焦的那个
-                if (text.isNotEmpty()) score += 10
+                // 没文字的节点直接跳过：MT 编辑器那种「editable 但 text 为空」的节点候选上去也读不出上文
+                if (text.isEmpty()) {
+                    for (i in 0 until node.childCount) {
+                        val child = runCatching { node.getChild(i) }.getOrNull() ?: continue
+                        queue.add(child)
+                    }
+                    continue
+                }
+                // 有正文的一律优先
+                score += 10
                 if (runCatching { node.isFocused }.getOrDefault(false)) score += 4
                 val hasCaret = runCatching { node.textSelectionStart >= 0 }.getOrDefault(false)
                 if (hasCaret) score += 1
@@ -209,7 +217,7 @@ class ReaderService : AccessibilityService() {
             if (editable != null) {
                 val focused = editable.isFocused
                 diagnostics.append(root.packageName).append(":editable:").append(if (focused) "focused" else "unfocused").append(";")
-                logger().i("a11y", "target found(editable) " + diagnostics)
+                logger().i("a11y", "target found(editable len=" + runCatching { editable.text?.length ?: 0 }.getOrDefault(0) + ") " + diagnostics)
                 return toTarget(editable)
             }
             val carrier = findTextCarrier(root)
