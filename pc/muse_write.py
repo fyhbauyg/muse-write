@@ -1526,22 +1526,38 @@ def read_focused_edit_text(max_chars=8000):
     return buffer.value[:max_chars]
 
 
+def clipboard_sequence_number():
+    """剪贴板变更序号：内容每被写入一次 +1，比「文本是否相同」可靠（P-2）。"""
+    if not IS_WIN:
+        return 0
+    try:
+        return int(USER32.GetClipboardSequenceNumber())
+    except Exception:
+        return 0
+
+
 def capture_selection(log=None, timeout_ms=900):
-    """契约 §4.1 第 1 步：记录前台窗口 → Ctrl+C → 读剪贴板。返回 (文本, hwnd)。"""
+    """契约 §4.1 第 1 步：记录前台窗口 → Ctrl+C → 读剪贴板。返回 (文本, hwnd)。
+
+    取文不得吃掉用户原剪贴板（P-1）：先存原文与序号，读完立刻把原文放回。
+    """
     if not IS_WIN:
         return "", 0
     hwnd = get_foreground_window()
     before = clipboard_get_text()
-    before_hash = (len(before), before[:200])
+    before_seq = clipboard_sequence_number()
     send_ctrl(VK_C)
     text = ""
     deadline = time.time() + max(0.15, timeout_ms / 1000.0)
     while time.time() < deadline:
         time.sleep(0.04)
         current = clipboard_get_text()
-        if current and (len(current), current[:200]) != before_hash:
+        if current and clipboard_sequence_number() != before_seq:
             text = current
             break
+    if before and before != text:
+        clipboard_set_text(before)
+    mark_seq = clipboard_sequence_number()
     method = "ctrl_c"
     if not text:
         fallback = read_focused_edit_text()
@@ -1554,7 +1570,7 @@ def capture_selection(log=None, timeout_ms=900):
             _send_message_timeout(focus, WM_COPY)
             time.sleep(0.08)
             current = clipboard_get_text()
-            if current and (len(current), current[:200]) != before_hash:
+            if current and clipboard_sequence_number() != mark_seq:
                 text = current
                 method = "wm_copy"
     if log:

@@ -99,13 +99,18 @@ class ReaderService : AccessibilityService() {
 
     /** 候选根节点：活动窗口 + 所有交互窗口（部分 ROM 的编辑器在独立窗口里）。 */
     private fun roots(): List<AccessibilityNodeInfo> {
+        // 必须排除自己的包：候选面板本身是可聚焦 EditText，否则「长按→自定义提示→生成」
+        // 会把面板里的提示词当成上文（一审 A-1）。
         val out = ArrayList<AccessibilityNodeInfo>()
-        runCatching { rootInActiveWindow }.getOrNull()?.let { out.add(it) }
-        runCatching {
-            windows?.forEach { w ->
-                w.root?.let { if (!out.contains(it)) out.add(it) }
-            }
+        val self = packageName
+        fun accept(node: AccessibilityNodeInfo?) {
+            val n = node ?: return
+            if (runCatching { n.packageName?.toString() }.getOrNull() == self) return
+            if (out.any { it === n }) return
+            out.add(n)
         }
+        runCatching { rootInActiveWindow }.getOrNull()?.let { accept(it) }
+        runCatching { windows?.forEach { w -> accept(w.root) } }
         return out
     }
 
@@ -201,6 +206,14 @@ class ReaderService : AccessibilityService() {
      * 回填：ACTION_SET_TEXT + ACTION_SET_SELECTION -> ACTION_FOCUS 重试 -> 剪贴板 + ACTION_PASTE -> MW-E142。
      */
     fun writeBack(candidate: String, appendAtCursor: Boolean): WriteResult {
+        // 尊重 insert_mode（一审 A-2）：clipboard_only 只复制，clipboard_paste 只走粘贴
+        val mode = runCatching { MwConfigStore.load(this).str("insert_mode") }
+            .getOrDefault("accessibility_set_text")
+        if (mode == "clipboard_only") {
+            copyToClipboard(candidate)
+            logger().i("insert", "clipboard_only len=" + candidate.length)
+            return WriteResult(true, "clipboard_only", "", "已复制，请手动粘贴")
+        }
         val target = currentTarget() ?: return WriteResult(false, "none", "MW-E141", MwErrors.render("MW-E141").first)
         val text = target.text
         val start = target.selStart.coerceIn(0, text.length)
@@ -216,6 +229,7 @@ class ReaderService : AccessibilityService() {
         }
         suppressSelfEvents = true
         try {
+            if (mode != "clipboard_paste") {
             val bundle = Bundle()
             bundle.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, newText)
             var ok = runCatching { target.node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, bundle) }.getOrDefault(false)
@@ -227,6 +241,7 @@ class ReaderService : AccessibilityService() {
                 moveCaret(target.node, caret)
                 logger().i("insert", "set_text ok caret=" + caret)
                 return WriteResult(true, "set_text", "", "已写入输入框")
+            }
             }
             copyToClipboard(candidate)
             var pasted = runCatching {
