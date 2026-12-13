@@ -20,7 +20,16 @@ object StylePicker {
         val length: Int,
     )
 
-    data class Pick(val profile: String, val label: String, val styleId: String, val styleLabel: String, val reason: String, val fp: Fingerprint)
+    data class Pick(
+        val profile: String,
+        val label: String,
+        val styleId: String,
+        val styleLabel: String,
+        val personView: String,
+        val psych: String,
+        val reason: String,
+        val fp: Fingerprint,
+    )
 
     private val PSYCH = listOf(
         "心想", "觉得", "感到", "意识到", "心里", "情绪", "思绪", "记得", "似乎", "仿佛",
@@ -93,7 +102,7 @@ object StylePicker {
             " 短句率=" + pct(fp.shortRatio) + " 对话行比=" + pct(fp.dialogueRatio) +
             " 心理词密度=" + String.format("%.2f", fp.psychRatio)
         val sid = styleIdOf(profile)
-        return Pick(profile, labelOf(profile), sid, styleLabelOf(sid), reason, fp)
+        return Pick(profile, labelOf(profile), sid, styleLabelOf(sid), personOf(profile), psychOf(profile), reason, fp)
     }
 
     private fun pct(v: Double): String = String.format("%.0f%%", v * 100)
@@ -111,6 +120,19 @@ object StylePicker {
         "third_limited_yishi", "third_limited_baimiao", "third_omniscient_classic", "first_baimiao", "second_person" -> "atmosphere"
         "first_inner" -> "atmosphere"
         else -> "default"
+    }
+
+    fun personOf(profile: String): String = when (profile) {
+        "first_baimiao", "first_inner" -> "first"
+        "second_person" -> "second"
+        "third_omniscient_classic" -> "third_omniscient"
+        else -> "third_limited"
+    }
+
+    fun psychOf(profile: String): String = when (profile) {
+        "first_inner", "third_limited_yishi", "third_limited_romance" -> "free"
+        "third_limited_xuanyi", "second_person" -> "light"
+        else -> "none"
     }
 
     fun styleLabelOf(id: String): String = when (id) {

@@ -39,7 +39,7 @@ class Generator(private val ctx: Context, private val cfg: MwConfig, private val
                 return fail("MW-E110", mapOf("timeout" to (cfg.int("request_timeout_ms") / 1000).toString()), emptyList())
             }
             try {
-                val messages = pack.render(context, style, cfg.str("system_extra"), customPrompt)
+                val messages = pack.render(context, style, CfgHints.authorExtra(cfg), customPrompt)
                 val raw = client.chat(messages.system, messages.user, temperature, cfg.int("max_tokens"))
                 val cleaned = Contract.buildCandidates(
                     Contract.extractCandidateTexts(raw), contextTail, minChars, maxChars, cfg.bool("dedupe"),
@@ -88,7 +88,7 @@ class Generator(private val ctx: Context, private val cfg: MwConfig, private val
             }
             runCatching {
                 val extra = (cfg.str("system_extra") + "\n这次三条必须差异更大").trim()
-                val messages = pack.render(context, style, extra, customPrompt)
+                val messages = pack.render(context, style, CfgHints.authorExtra(cfg), customPrompt)
                 val raw = client.chat(messages.system, messages.user, temperature + 0.05f, cfg.int("max_tokens"))
                 pool.addAll(
                     Contract.buildCandidates(
@@ -144,7 +144,7 @@ class Generator(private val ctx: Context, private val cfg: MwConfig, private val
         maxChars: Int,
         temperature: Float,
     ): String? = try {
-        val messages = pack.renderSingle(context, style, avoid, cfg.str("system_extra"))
+        val messages = pack.renderSingle(context, style, avoid, CfgHints.authorExtra(cfg))
         val raw = client.chat(messages.system, messages.user, temperature, 120)
         Contract.buildCandidates(
             Contract.extractCandidateTexts(raw), contextTail, minChars, maxChars, true,

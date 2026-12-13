@@ -40,13 +40,14 @@ class PromptPack(private val pack: Contract.Pack) {
 
     companion object {
         val STYLE_ORDER = listOf("default", "action", "atmosphere", "dialogue", "suspense", "ancient")
+        // 下拉里直接带解释，避免只看到一个笼统的词
         val STYLE_LABELS = mapOf(
-            "default" to "默认",
-            "action" to "动作",
-            "atmosphere" to "氛围",
-            "dialogue" to "对话",
-            "suspense" to "悬疑",
-            "ancient" to "古风",
+            "default" to "默认（不限风格）",
+            "action" to "动作（短句、快节奏，靠行为推进）",
+            "atmosphere" to "氛围（画面感、环境与细节铺陈）",
+            "dialogue" to "对话（人物对白为主）",
+            "suspense" to "悬疑（慢铺陈、留钩子）",
+            "ancient" to "古风（文言韵味、古典意象）",
         )
 
         fun load(ctx: Context): PromptPack {

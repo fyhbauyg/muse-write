@@ -20,6 +20,7 @@ import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
 import com.congge.musewrite.contract.Channel
+import com.congge.musewrite.core.CfgHints
 import com.congge.musewrite.core.ConfigValidator
 import com.congge.musewrite.core.EndpointProbe
 import com.congge.musewrite.core.LlmException
@@ -125,7 +126,10 @@ class SettingsActivity : Activity() {
         seekField(root, "top_p", "核采样 top_p", 5, 100, 100f, "%.2f")
         seekField(root, "max_tokens", "单次上限 max_tokens", 32, 2048, 1f, "%.0f")
         seekField(root, "context_chars", "上文长度 context_chars", 100, 4000, 1f, "%.0f")
-        spinnerField(root, "style_preset", "风格预设 style_preset", styleValues, styleLabels)
+        spinnerField(root, "person_view", "人称与视角（自由度 1）", CfgHints.PERSON_VALUES, CfgHints.PERSON_LABELS)
+        spinnerField(root, "psych", "心理描写（自由度 2）", CfgHints.PSYCH_VALUES, CfgHints.PSYCH_LABELS)
+        spinnerField(root, "style_preset", "文风（自由度 3）", styleValues, styleLabels)
+        root.addView(UiKit.label(this, "三者独立：人称决定「谁在说」，心理决定「能不能写心里想什么」，文风决定「句子长什么样」。选「自动」表示跟着文风预设走。", 12f, UiKit.SUB))
         val autoStyle = LinearLayout(this)
         autoStyle.orientation = LinearLayout.HORIZONTAL
         autoStyle.addView(UiKit.button(this, "用我的文章自动选风格", false) {
@@ -654,9 +658,11 @@ class SettingsActivity : Activity() {
                     .setPositiveButton("用这个") { _, _ ->
                         cfg = MwConfigStore.load(this)
                         cfg.put("style_preset", pick.styleId)
+                        cfg.put("person_view", pick.personView)
+                        cfg.put("psych", pick.psych)
                         MwConfigStore.save(this, cfg)
                         bindValues()
-                        toast("风格已切到「" + pick.styleLabel + "」")
+                        toast("已切到「" + pick.styleLabel + "」，人称=" + pick.personView + "，心理=" + pick.psych)
                     }
                     .setNegativeButton("不用", null)
                     .show()

@@ -60,6 +60,8 @@ class MwConfig(val values: MutableMap<String, Any> = LinkedHashMap()) {
             "context_chars" to 1200,
             "context_mode" to "cursor_prefix",
             "style_preset" to "default",
+            "person_view" to "auto",
+            "psych" to "auto",
             "system_extra" to "",
             "min_chars" to 8,
             "max_chars" to 160,
