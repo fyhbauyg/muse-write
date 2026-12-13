@@ -47,7 +47,6 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val t0 = System.currentTimeMillis()
-        com.congge.musewrite.core.Watchdog.stage("MainActivity.onCreate")
         cfg = MwConfigStore.load(this)
         MwLog.tryLog("boot", "onCreate: cfg 已载入 " + (System.currentTimeMillis() - t0) + "ms")
         val content = runCatching { buildUi() }.getOrElse { e ->
@@ -63,18 +62,11 @@ class MainActivity : Activity() {
         com.congge.musewrite.MuseWriteApp.markBootOk(this)
         MwLog.tryLog("boot", "onCreate: 首帧内容已设置 " + (System.currentTimeMillis() - t0) + "ms")
         // 首帧之后再干这些：任何网络/绑服务都不许挡住开屏
-        com.congge.musewrite.core.Watchdog.stage("首帧已出")
-        if (com.congge.musewrite.MuseWriteApp.safeMode) {
-            // 安全模式：不发起授权、不查更新，只显示「上次启动异常」
-            toast("安全模式：上次启动没有完成，已跳过自愈与更新检查")
-            return
-        }
         // 再往后放一点：先让界面稳稳可用，再谈授权与更新
-        window.decorView.postDelayed({ com.congge.musewrite.core.Watchdog.stage("autoAskShizuku"); runCatching { autoAskShizukuOnce() } }, 3000)
-        window.decorView.postDelayed({ com.congge.musewrite.core.Watchdog.stage("checkUpdate"); runCatching { maybeCheckUpdate() } }, 5000)
+        window.decorView.postDelayed({ runCatching { autoAskShizukuOnce() } }, 3000)
+        window.decorView.postDelayed({ runCatching { maybeCheckUpdate() } }, 5000)
         askNotificationPermission()
-        // 单文件安装即可用：自己打开无障碍。**必须在后台线程**——没有 WRITE_SECURE_SETTINGS 时
-        // 会走特权通道（Shizuku 绑定最长 10s，还重试一次），放主线程就是卡开屏。
+        // 单文件安装即可用：有 WRITE_SECURE_SETTINGS 时自己打开无障碍（纯本地写，不碰特权通道）
         Thread {
             runCatching {
                 if (!ReaderService.isConnected()) {
@@ -87,7 +79,6 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
-        com.congge.musewrite.core.Watchdog.stage("onResume")
         runCatching { refresh() }
     }
 

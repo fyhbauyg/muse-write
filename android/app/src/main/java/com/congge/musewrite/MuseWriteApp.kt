@@ -29,32 +29,14 @@ class MuseWriteApp : Application() {
         super.onCreate()
         AppCtxHolder.ctx = this
         MwLog.attach(this)
-        // 安全模式：上一次启动没走到首帧（卡死/被杀），这次只留最必要的东西，保证界面能出来
-        val prefs = MwConfigStore.prefs(this)
-        val pending = prefs.getLong(PREF_BOOT, 0L)
-        safeMode = pending > 0L && System.currentTimeMillis() - pending < 5 * 60_000L
-        prefs.edit().putLong(PREF_BOOT, System.currentTimeMillis()).apply()
-        MwLog.tryLog("boot", if (safeMode) "进入安全模式（上次启动未到首帧）" else "正常启动")
-        // 先装看门狗：ANR 不产生崩溃记录，卡住的主线程栈只有它能抓到
-        Watchdog.uncaught(this)
-        Watchdog.start(this)
-        Watchdog.stage("app.onCreate")
+
+
         MwErrors.ensure(this)
-        if (safeMode) {
-            // 安全模式下不碰特权通道、不探测、不排期，先让用户能操作界面
-            Watchdog.stage("安全模式：跳过自愈/探测")
-            return
-        }
         // 自愈放到后台：特权通道要起进程/绑服务，别卡启动。
         Thread { runCatching { PermsHelper.ensureAccessibility(this) } }.apply { isDaemon = true }.start()
         runCatching { A11yHealJob.schedule(this) }
         runCatching { autoConfigure() }
-        // 日志自动落一份到「下载」：万一按钮点不动，也能直接把文件发出来
-        Thread {
-            runCatching { Thread.sleep(3000) }
-            Watchdog.stage("导出日志快照")
-            runCatching { com.congge.musewrite.core.LogViewer.exportToDownloads(this) }
-        }.apply { isDaemon = true }.start()
+
     }
 
     /**
