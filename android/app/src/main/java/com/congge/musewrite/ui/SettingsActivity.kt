@@ -104,6 +104,7 @@ class SettingsActivity : Activity() {
         modelRow.addView(UiKit.spacer(this, 8f))
         modelRow.addView(UiKit.button(this, "拉取列表", false) { fetchModels() })
         modelRow.addView(UiKit.button(this, "自动探测地址", false) { probeEndpoint() })
+        modelRow.addView(UiKit.button(this, "测接口", false) { testModelsEndpoint() })
         root.addView(modelRow)
         editField(root, "api_key", "密钥 api_key（仅来源=config 时生效）", "留空表示不用", false, password = true)
         spinnerField(root, "api_key_source", "密钥来源 api_key_source",
@@ -375,6 +376,25 @@ class SettingsActivity : Activity() {
             }
             .setNegativeButton("取消", null)
             .show()
+    }
+
+    /** 只做一件事：拿当前地址打一次 /v1/models，把真实结果说出来，排障用。 */
+    private fun testModelsEndpoint() {
+        val next = cfg.copyOf()
+        collect(next)
+        scope.launch {
+            val msg = withContext(Dispatchers.IO) {
+                runCatching {
+                    val u = java.net.URI(next.str("endpoint"))
+                    val host = u.host ?: return@runCatching "地址解析失败"
+                    val port = if (u.port > 0) u.port else if (u.scheme == "https") 443 else 80
+                    val base = (u.scheme ?: "http") + "://" + host + ":" + port
+                    val models = EndpointProbe.tryModels(base, MwConfigStore.apiKey(next), MwLog(this@SettingsActivity, next))
+                    if (models == null) "打不通或非 2xx：$base/v1/models" else "OK：$base 模型=" + models.joinToString(",")
+                }.getOrElse { it.message ?: it.javaClass.simpleName }
+            }
+            toast(msg)
+        }
     }
 
     private fun probeEndpoint() {

@@ -53,6 +53,14 @@ object EndpointProbe {
                 }
             }
         }
+
+        // 常见猜测没中就整段 /24 扫一遍：EasyTier / Wi-Fi 换网时电脑不一定在 .1/.2。
+        log.i("probe", "猜测未命中，开始扫网段")
+        for (subnet in localSubnets()) {
+            val hit = sweepSubnet(subnet, ports.elementAt(0), apiKey, log) ?: continue
+            remember(ctx, hit.first)
+            return Result(hit.first, hit.second)
+        }
         log.w("probe", "全部候选都没通")
         return null
     }
@@ -98,6 +106,50 @@ object EndpointProbe {
             conn.disconnect()
             code
         }.getOrDefault(-1)
+    }
+
+    /** 本机所有非回环 IPv4 网段（含 EasyTier 的 tun，如 192.168.100.x）。 */
+    private fun localSubnets(): List<String> {
+        val out = LinkedHashSet<String>()
+        runCatching {
+            NetworkInterface.getNetworkInterfaces().toList().forEach { nif ->
+                if (!nif.isUp || nif.isLoopback) return@forEach
+                nif.inetAddresses.toList().forEach { a ->
+                    if (a is Inet4Address && !a.isLoopbackAddress) {
+                        (a.hostAddress ?: return@forEach).substringBeforeLast('.', "")
+                            .takeIf { it.isNotEmpty() }?.let { out.add(it) }
+                    }
+                }
+            }
+        }
+        return out.toList()
+    }
+
+    /** 并行扫一个 /24 的指定端口，第一个回 200 且能解析出模型名的就是它。 */
+    private fun sweepSubnet(subnet: String, port: Int, apiKey: String, log: MwLog): Pair<String, List<String>>? {
+        val pool = java.util.concurrent.Executors.newFixedThreadPool(24)
+        val stop = java.util.concurrent.atomic.AtomicBoolean(false)
+        val found = java.util.concurrent.atomic.AtomicReference<Pair<String, List<String>>?>(null)
+        val myIp = runCatching { localSubnets() }.getOrDefault(emptyList()).let { "" }
+        try {
+            val futures = (1..254).map { last ->
+                pool.submit {
+                    if (stop.get()) return@submit
+                    val h = subnet + "." + last
+                    if (h == myIp) return@submit
+                    val base = "http://" + h + ":" + port
+                    val models = tryModels(base, apiKey, log) ?: return@submit
+                    if (models.isNotEmpty() && stop.compareAndSet(false, true)) {
+                        log.i("probe", "扫到 " + base + " models=" + models.joinToString(","))
+                        found.set(base to models)
+                    }
+                }
+            }
+            futures.forEach { runCatching { it.get(4, java.util.concurrent.TimeUnit.SECONDS) } }
+        } finally {
+            pool.shutdownNow()
+        }
+        return found.get()
     }
 
     private fun localSubnetHosts(): List<String> {
