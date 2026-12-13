@@ -87,7 +87,22 @@ class HttpLlmClient(private val ctx: Context, private val cfg: MwConfig, private
         }
     }
 
-    private suspend fun chatOnce(system: String, user: String, temperature: Float, maxTokens: Int): String {
+    /** 从文本里抠出第一个 JSON 数组片段（模型把候选写进 reasoning_content 时用得上）。 */
+    private fun jsonArrayIn(text: String): String? {
+        val from = text.indexOf('[')
+        val to = text.lastIndexOf(']')
+        if (from !in 0 until to) return null
+        val sub = text.substring(from, to + 1)
+        return runCatching { org.json.JSONArray(sub); sub }.getOrNull()
+    }
+
+    private suspend fun chatOnce(
+        system: String,
+        user: String,
+        temperature: Float,
+        maxTokens: Int,
+        allowGrow: Boolean = true,
+    ): String {
         val messages = JSONArray()
             .put(JSONObject().put("role", "system").put("content", system))
             .put(JSONObject().put("role", "user").put("content", user))
@@ -124,8 +139,30 @@ class HttpLlmClient(private val ctx: Context, private val cfg: MwConfig, private
         }
         val choices = json.optJSONArray("choices")
         val first = if (choices != null && choices.length() > 0) choices.optJSONObject(0) else null
-        val content = first?.optJSONObject("message")?.optString("content") ?: ""
+        val msg = first?.optJSONObject("message")
+        val content = msg?.optString("content") ?: ""
         if (content.isNotBlank()) return content
+
+        // 空 content 的常见原因：模型把预算全花在思考上（finish_reason=length，正文还没开始写）
+        val reasoning = msg?.optString("reasoning_content") ?: ""
+        val finish = first?.optString("finish_reason") ?: ""
+        if (reasoning.isNotBlank()) {
+            jsonArrayIn(reasoning)?.let {
+                log.w("llm", "content 为空，改从思考内容里取到候选数组")
+                return it
+            }
+            if (allowGrow) {
+                val bigger = (maxTokens * 3).coerceAtMost(2048)
+                log.w("llm", "思考占满输出预算(finish=" + finish + ")，max_tokens " + maxTokens + " → " + bigger + " 重试一次")
+                val stricter = system + "\n重要：直接输出 JSON 数组，不要写任何思考过程或解释。"
+                return chatOnce(stricter, user, temperature, bigger, allowGrow = false)
+            }
+        }
+        if (finish == "length" && allowGrow) {
+            val bigger = (maxTokens * 3).coerceAtMost(2048)
+            log.w("llm", "输出被截断(finish=length 且正文为空)，max_tokens " + maxTokens + " → " + bigger + " 重试一次")
+            return chatOnce(system, user, temperature, bigger, allowGrow = false)
+        }
         val legacy = first?.optString("text") ?: ""
         if (legacy.isNotBlank()) return legacy
         log.w("llm", "choices 里没有 content，响应前 160 字：" + text.take(160).replace("\n", " "))
