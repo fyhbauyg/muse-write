@@ -433,12 +433,6 @@ class FloatBallService : Service() {
         val meta = LinearLayout(this)
         meta.orientation = LinearLayout.HORIZONTAL
         meta.gravity = Gravity.CENTER_VERTICAL
-        if (result.degraded) {
-            val badge = UiKit.label(this, "降级补足", 11f, UiKit.WARN)
-            badge.setPadding(UiKit.dp(this, 8f), UiKit.dp(this, 3f), UiKit.dp(this, 8f), UiKit.dp(this, 3f))
-            badge.background = UiKit.round(UiKit.CARD, 10f, UiKit.WARN, 1f)
-            meta.addView(badge)
-        }
         val info = UiKit.label(
             this,
             "req " + result.reqId + " · " + result.elapsedMs + "ms · 点按写入，长按只复制",
