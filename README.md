@@ -42,3 +42,15 @@ node tools/verify_contract.mjs         # 79 项自检，退出码 0 才算契约
 | android-dev (t3) | android/ |
 | QA (t4) | tests/ reports/ |
 | architect | spec/ shared/ tools/ |
+
+## 已知问题 / 下迭代清单（t5 一审三轮后剩余，均非阻断）
+
+### medium
+- **A-4 无障碍节点回收**：只有 `ReaderService.kt` 一处 `recycle()`。`rootInActiveWindow`/`windows` 是框架持有对象，贸然回收会在部分 ROM 抛 `IllegalStateException`；下一轮只回收 `getChild()` 拿到的丢弃节点。每次扫描 `guard ≤ 400` 且仅用户手动触发，三轮真机未观察到来节点失效。
+- **A-6 Android 剪贴板兜底不还原**：`copyToClipboard` 写回后未把用户原剪贴板放回（PC 端已在 P-1 修好）。
+- **P-3 `allow_insecure_http` 同时关掉 TLS 校验**：应拆成两个开关，明文 HTTP 与跳过证书校验分开控制。
+
+### low
+A-8、P-5（`muse_write.py` 的 `threading.Timer` 未持有引用）、P-6、P-8、A-9、B-5。
+
+修复顺序建议：A-4 → A-6 → P-3 → low 批量。
