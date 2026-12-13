@@ -11,6 +11,24 @@ import java.util.Locale
  */
 class MwLog(private val ctx: Context, @Volatile var cfg: MwConfig) {
 
+    companion object {
+        @Volatile
+        private var appCtx: Context? = null
+
+        fun attach(ctx: Context) { appCtx = ctx.applicationContext }
+
+        /** 给没有 MwConfig 的底层组件（特权通道）写日志用；失败静默，绝不抛。 */
+        fun tryLog(tag: String, msg: String) {
+            val c = appCtx ?: return
+            runCatching { MwLog(c, MwConfigStore.load(c)).i(tag, msg) }
+        }
+
+        fun tryWarn(tag: String, msg: String) {
+            val c = appCtx ?: return
+            runCatching { MwLog(c, MwConfigStore.load(c)).w(tag, msg) }
+        }
+    }
+
     private val lock = Any()
     private val stamp = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSSXXX", Locale.CHINA)
     private val dayFmt = SimpleDateFormat("yyyyMMdd", Locale.CHINA)

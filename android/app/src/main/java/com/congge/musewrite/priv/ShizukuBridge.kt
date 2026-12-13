@@ -70,16 +70,23 @@ class ShizukuBridge(private val ctx: Context) : PrivilegedBridge {
         val conn = object : ServiceConnection {
             override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
                 remote = service?.let { IRemoteService.Stub.asInterface(it) }
+                com.congge.musewrite.core.MwLog.tryLog("priv", "onServiceConnected binder=" + (service != null))
                 latch.countDown()
             }
 
             override fun onServiceDisconnected(name: ComponentName?) {
                 remote = null
+                com.congge.musewrite.core.MwLog.tryLog("priv", "onServiceDisconnected")
             }
         }
         synchronized(lock) { connection = conn }
-        val bound = runCatching { Shizuku.bindUserService(serviceArgs(), conn) }.isSuccess
-        if (!bound) return false
+        val bindTry = runCatching { Shizuku.bindUserService(serviceArgs(), conn) }
+        com.congge.musewrite.core.MwLog.tryLog(
+            "priv",
+            "bindUserService ok=" + bindTry.isSuccess +
+                (bindTry.exceptionOrNull()?.let { " err=" + it.javaClass.simpleName + ":" + it.message } ?: "")
+        )
+        if (bindTry.isFailure) return false
         val ok = runCatching { latch.await(timeoutMs, TimeUnit.MILLISECONDS) }.getOrDefault(false)
         return ok && remote != null
     }

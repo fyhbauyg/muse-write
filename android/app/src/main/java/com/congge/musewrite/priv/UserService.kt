@@ -1,34 +1,26 @@
 package com.congge.musewrite.priv
 
-import android.app.Service
-import android.content.Intent
-import android.os.IBinder
+import android.os.Binder
 import android.util.Base64
 import java.io.BufferedReader
 import java.util.concurrent.TimeUnit
 
 /**
- * CONTRACT §6.2 一级通道：这个 Service 由 Shizuku / Sui bindUserService 拉起，
- * 运行在 Shizuku 进程里，因此天然具备 shell 或 root 身份。
- * 只接受来自本应用 binder 的 ASCII 命令（命令常量表由 BridgeManager 控制）。
+ * Shizuku / Sui 的用户服务：这个类**本身**就是 Binder（extends IRemoteService.Stub），
+ * 由 Shizuku 在自己的进程里以 root(0)/shell(2000) 身份实例化（官方要求：服务类必须实现 IBinder）。
+ * 只接受 root/shell 调用方，命令由 BridgeManager 的常量表控制。
  */
-class UserService : Service() {
+class UserService : IRemoteService.Stub() {
 
-    private val binder = object : IRemoteService.Stub() {
-        override fun exec(command: String, timeoutMs: Long): String {
-            // 只接受 root/shell（Shizuku 自己）发来的调用，别让别的应用借道提权。
-            val uid = android.os.Binder.getCallingUid()
-            if (uid != 0 && uid != 2000) return "denied: caller uid=" + uid
-            return runCommand(command, timeoutMs)
-        }
-
-        override fun destroy() {
-            stopSelf()
-            System.exit(0)
-        }
+    override fun exec(command: String, timeoutMs: Long): String {
+        val uid = Binder.getCallingUid()
+        if (uid != 0 && uid != 2000) return "-1|" + b64("") + "|" + b64("denied caller uid=" + uid)
+        return runCommand(command, timeoutMs)
     }
 
-    override fun onBind(intent: Intent?): IBinder = binder
+    override fun destroy() {
+        runCatching { System.exit(0) }
+    }
 
     private fun runCommand(command: String, timeoutMs: Long): String {
         var process: Process? = null

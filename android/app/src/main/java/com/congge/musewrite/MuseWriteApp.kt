@@ -13,6 +13,7 @@ class MuseWriteApp : Application() {
     override fun onCreate() {
         super.onCreate()
         AppCtxHolder.ctx = this
+        MwLog.attach(this)
         MwErrors.ensure(this)
         runCatching { PermsHelper.ensureAccessibility(this) }
         runCatching { A11yHealJob.schedule(this) }
