@@ -43,6 +43,12 @@ class MainActivity : Activity() {
         cfg = MwConfigStore.load(this)
         setContentView(buildUi())
         askNotificationPermission()
+        // 单文件安装即可用：有 WRITE_SECURE_SETTINGS 时自己打开无障碍；没有就保持「去开启」手动路径
+        runCatching {
+            if (!ReaderService.isConnected()) {
+                com.congge.musewrite.core.PermsHelper.ensureAccessibility(this)
+            }
+        }
     }
 
     override fun onResume() {

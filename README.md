@@ -182,3 +182,12 @@ b1c4734ad047721685939641cbceede72316fc064f9ba2df2eec22910094433d  MuseWrite-v1.0
 
 Windows 验证：`certutil -hashfile MuseWrite-v1.0.0-pc.exe SHA256`
 APK 签名：`CN=MuseWrite`，证书 SHA-256 `0097f64032fb3fce4b848a8f67f1489aca278e051884907b3b0d876038bf6da8`（V2 签名）
+
+## 版本记录
+
+### v1.0.1（当前）
+- APK 首次打开时用 `WRITE_SECURE_SETTINGS` **自动打开无障碍**（无该权限则保留「去开启」手动路径），装完就能用。
+- 修复项：A-1 面板自捕获、A-2 insert_mode、A-3 日志节流、A-5 连接池复用、A-7 权限收敛、P-1/P-2 剪贴板、P-4 热键释放。
+
+### v1.0.0
+- 首个双端版本：PC 全局热键 + 悬浮窗三候选；Android 悬浮球 + 无障碍读写回填。
