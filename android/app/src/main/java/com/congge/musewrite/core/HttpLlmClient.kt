@@ -30,7 +30,14 @@ class LlmException(
 /** CONTRACT §3.1：OpenAI 兼容 /chat/completions，n:1，stream:false，Bearer 取不到就不发。 */
 class HttpLlmClient(private val ctx: Context, private val cfg: MwConfig, private val log: MwLog) {
 
-    private val client: OkHttpClient = OkHttpClient.Builder()
+    companion object {
+        /** 进程级共享底座：连接池与 dispatcher 复用，超时按实例覆盖。 */
+        private val BASE: OkHttpClient = OkHttpClient.Builder().build()
+    }
+
+
+    // 复用同一个连接池/线程池：每次生成都 new 一个 OkHttpClient 会堆出大量空闲线程（一审 A-5）
+    private val client: OkHttpClient = BASE.newBuilder()
         .connectTimeout(cfg.int("connect_timeout_ms").toLong(), TimeUnit.MILLISECONDS)
         .readTimeout(cfg.int("request_timeout_ms").toLong(), TimeUnit.MILLISECONDS)
         .writeTimeout(cfg.int("request_timeout_ms").toLong(), TimeUnit.MILLISECONDS)

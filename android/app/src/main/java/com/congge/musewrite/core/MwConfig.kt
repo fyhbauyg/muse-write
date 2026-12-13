@@ -75,7 +75,7 @@ class MwConfig(val values: MutableMap<String, Any> = LinkedHashMap()) {
             "degrade_parallel_attempts" to 2,
             "local_fallback" to false,
             // 1.4 回填
-            "insert_mode" to "accessibility_set_text",
+            "insert_mode" to "clipboard_paste",
             "insert_restore_focus" to true,
             "insert_paste_delay_ms" to 60,
             "insert_clipboard_restore" to true,

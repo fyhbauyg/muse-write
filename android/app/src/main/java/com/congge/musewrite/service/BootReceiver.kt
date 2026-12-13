@@ -26,6 +26,11 @@ class BootReceiver : BroadcastReceiver() {
                 Log.i(TAG, "boot: float ball disabled in config, skip")
                 return
             }
+            // 无障碍被系统关掉时用 WRITE_SECURE_SETTINGS 自愈（一审 A-7）
+            val a11y = runCatching {
+                com.congge.musewrite.core.PermsHelper.ensureAccessibility(ctx2)
+            }.getOrDefault(false)
+            Log.i(TAG, "boot: accessibility ensured=" + a11y)
             if (!Settings.canDrawOverlays(ctx2)) {
                 Log.w(TAG, "boot: overlay permission missing, skip")
                 return

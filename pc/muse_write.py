@@ -1759,12 +1759,21 @@ class HotkeyManager:
         thread_id = self._thread_id
         thread = self._thread
         if IS_WIN and thread_id:
-            try:
-                user32.PostThreadMessageW(thread_id, WM_QUIT, 0, 0)
-            except Exception:
-                pass
+            for _ in range(3):
+                try:
+                    user32.PostThreadMessageW(thread_id, WM_QUIT, 0, 0)
+                except Exception:
+                    break
+                time.sleep(0.05)
         if thread is not None:
-            thread.join(1.5)
+            # 必须等热键真正 Unregister 完，否则下一轮 start() 会撞 "already registered"（一审 P-4）
+            thread.join(3.0)
+            if thread.is_alive() and self.log:
+                self.log.error("hotkey", "线程 3s 内未退出，热键可能残留")
+        if self._registered and self.log:
+            self.log.warn("hotkey", "残留热键 id=" + str(self._registered))
+        with self._lock:
+            self._registered = []
         self._thread = None
         self._thread_id = 0
 
@@ -1800,17 +1809,18 @@ class HotkeyManager:
                         except Exception:
                             if self.log:
                                 self.log.exception("hotkey", "回调异常 id=" + str(hotkey_id))
-            for hotkey_id in self._registered:
-                try:
-                    user32.UnregisterHotKey(None, hotkey_id)
-                except Exception:
-                    pass
-            self._registered = []
         except Exception:
             if self.log:
                 self.log.exception("hotkey", "热键线程异常")
             self._ready.set()
         finally:
+            # 任何退出路径都要释放热键（一审 P-4）
+            for hotkey_id in list(self._registered):
+                try:
+                    user32.UnregisterHotKey(None, hotkey_id)
+                except Exception:
+                    pass
+            self._registered = []
             self._thread_id = 0
 
 

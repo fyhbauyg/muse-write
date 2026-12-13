@@ -54,9 +54,23 @@ class MwLog(private val ctx: Context, @Volatile var cfg: MwConfig) {
                     f.renameTo(old)
                 }
                 f.appendText(line, Charsets.UTF_8)
-                prune(d)
+                maybePruneAsync(d)
             }
         }
+    }
+
+    // prune 全目录扫描很贵：一个进程最多每 10 分钟跑一次，且丢到后台线程（一审 A-3）
+    private val lastPruneAt = java.util.concurrent.atomic.AtomicLong(0L)
+    private val pruneExecutor = java.util.concurrent.Executors.newSingleThreadExecutor { r ->
+        Thread(r, "mw-log-prune").apply { isDaemon = true }
+    }
+
+    private fun maybePruneAsync(d: File) {
+        val now = System.currentTimeMillis()
+        val last = lastPruneAt.get()
+        if (now - last < 10L * 60L * 1000L) return
+        if (!lastPruneAt.compareAndSet(last, now)) return
+        runCatching { pruneExecutor.execute { runCatching { prune(d) } } }
     }
 
     private fun prune(d: File) {
