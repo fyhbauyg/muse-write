@@ -131,13 +131,22 @@ class SettingsActivity : Activity() {
             runCatching {
                 val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
                     addCategory(Intent.CATEGORY_OPENABLE)
-                    type = "text/*"
+                    type = "*/*"
+                    putExtra(
+                        Intent.EXTRA_MIME_TYPES,
+                        arrayOf(
+                            "text/*",
+                            "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                            "application/msword",
+                            "application/octet-stream"
+                        )
+                    )
                 }
                 startActivityForResult(intent, REQ_STYLE)
             }.onFailure { toast("打不开文件选择器：" + (it.message ?: "")) }
         })
         root.addView(autoStyle)
-        root.addView(UiKit.label(this, "选一篇你自己写的小说/片段（txt 等纯文本），我会算句式指纹并挑最接近的风格预设。", 12f, UiKit.SUB))
+        root.addView(UiKit.label(this, "选一篇你自己写的小说/片段：支持 txt / md / .docx（Word 另存为 docx 即可；老的 .doc 请先另存）。", 12f, UiKit.SUB))
         editField(root, "system_extra", "个人偏好 system_extra（≤200 字，中文）", "例如：句子再冷一点", false)
         seekField(root, "min_chars", "候选最短 min_chars", 4, 200, 1f, "%.0f")
         seekField(root, "max_chars", "候选最长 max_chars", 20, 600, 1f, "%.0f")
@@ -581,8 +590,8 @@ class SettingsActivity : Activity() {
             }
             REQ_STYLE -> {
                 val text = runCatching {
-                    contentResolver.openInputStream(uri)?.use { it.readBytes().toString(Charsets.UTF_8) }
-                }.getOrNull().orEmpty()
+                    com.congge.musewrite.core.TextExtract.read(this, uri)
+                }.onFailure { toast("读不了这个文件：" + (it.message ?: it.javaClass.simpleName)) }.getOrNull().orEmpty()
                 if (text.trim().length < 40) {
                     toast("这段文字太短（至少几十个字才能判断风格）")
                     return

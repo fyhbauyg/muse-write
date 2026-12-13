@@ -599,11 +599,16 @@ class FloatBallService : Service() {
         generateJob?.cancel()
         showLoading(prompt)
         generateJob = scope.launch {
+            var failure: Throwable? = null
             val result = withContext(Dispatchers.IO) {
-                runCatching { generator.generate(context, style, prompt) }.getOrNull()
+                runCatching { generator.generate(context, style, prompt) }
+                    .onFailure { failure = it }
+                    .getOrNull()
             }
             if (result == null) {
-                val pair = MwErrors.render("MW-E999", mapOf("detail" to "generator crashed"))
+                val detail = failure?.let { it.javaClass.simpleName + ": " + (it.message ?: "") } ?: "generator crashed"
+                log.w("ui", "生成异常 " + detail)
+                val pair = MwErrors.render("MW-E999", mapOf("detail" to detail))
                 showFail(Contract.GenerateResult.Fail("MW-E999", pair.first, pair.second, emptyList()))
                 return@launch
             }
