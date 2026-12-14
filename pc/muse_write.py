@@ -60,7 +60,7 @@ from datetime import datetime
 REPO_URL = "https://github.com/fyhbauyg/muse-write"
 APP_NAME = "灵感续"
 APP_ID = "MuseWrite"
-VERSION = "1.0.53"
+VERSION = "1.0.54"
 CONTRACT_VERSION = 1
 CANDIDATE_COUNT = 3
 USER_AGENT = "MuseWrite/1.0 (pc)"
@@ -3521,9 +3521,18 @@ class MuseWriteApp:
         self.target_hwnd = hwnd or get_foreground_window()
         limit = int(self.cfg.get("context_chars", 1200) or 1200)
         context = trim_context(text, limit)
-        if len(context) < 4:
-            self.overlay.show_error(error_text("MW-E160"), error_next("MW-E160"))
-            self.log.warn("gen", "context_too_short chars=" + str(len(context)))
+        if not (context or "").strip():
+            # 真的没取到任何文字：把本轮取材来源说清楚，别再让用户以为是「光标前没字」这么含糊
+            src_label = getattr(self, "last_source_label", "未取到")
+            msg = "没有取到上文（来源：" + str(src_label) + "）。"
+            if src_label in ("输入框", "未取到", "未知"):
+                msg += "请先在输入框里写上正文，光标停在里面，再点「续」球；如果刚点过别处，点回输入框再试。"
+            elif src_label == "剪贴板":
+                msg += "当前设置为只用剪贴板：先复制一段文字再生成。"
+            elif src_label == "指定文件":
+                msg += "当前设置为只用文件：检查「上文文件」路径是否存在、文件是否为空。"
+            self.overlay.show_error(msg, "也可以在设置 →「从哪儿取上文」里换一种来源。")
+            self.log.warn("gen", "context_empty source=" + str(src_label) + " chars=0")
             return
         self.context = context
         self.cancel_event.clear()
