@@ -151,9 +151,21 @@ class FloatBallService : Service() {
         cfg = MwConfigStore.load(this)
         log = MwLog(this, cfg)
         generator = Generator(this, cfg, log)
-        if (currentStyle.isBlank() || !generator.styles().contains(currentStyle)) {
-            currentStyle = cfg.stylePreset
+        // 始终跟随设置里的「文风」：以前只在 currentStyle 无效时才取 cfg.stylePreset，
+        // 而初始值 default 永远有效，导致设置成「对话」这里还一直显示「默认」。
+        val styles = generator.styles()
+        val want = cfg.stylePreset
+        currentStyle = when {
+            styles.contains(want) -> want
+            styles.contains(currentStyle) -> currentStyle
+            else -> styles.firstOrNull() ?: "default"
         }
+    }
+
+    /** 面板上切文风后写回配置，和设置页共用同一个 style_preset，双向同步。 */
+    private fun persistStyle() {
+        cfg.put("style_preset", currentStyle)
+        runCatching { com.congge.musewrite.core.MwConfigStore.save(this, cfg) }
     }
 
     // ---------- 通知 ----------
@@ -342,6 +354,7 @@ class FloatBallService : Service() {
         if (styles.isEmpty()) return
         val idx = styles.indexOf(currentStyle).let { if (it < 0) 0 else it }
         currentStyle = styles[(idx + 1) % styles.size]
+        persistStyle()
         toast("风格：" + generator.styleShortLabel(currentStyle))
     }
 
@@ -366,9 +379,13 @@ class FloatBallService : Service() {
             },
             PixelFormat.TRANSLUCENT,
         )
-        lp.gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
-        lp.y = UiKit.dp(this, 18f)
-        lp.softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE or WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE
+        // 面板默认放在屏幕上方（不再贴底）：不挡底部输入框与弹出的键盘；按住标题行「≡」可上下拖动，位置会记住
+        lp.gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+        val prefs = getSharedPreferences("musewrite_ui", MODE_PRIVATE)
+        val maxTop = (resources.displayMetrics.heightPixels * 0.55f).toInt().coerceAtLeast(0)
+        val wantY = if (prefs.contains("panel_y")) prefs.getInt("panel_y", UiKit.dp(this, 64f)) else UiKit.dp(this, 64f)
+        lp.y = wantY.coerceIn(0, maxTop)
+        lp.softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING or WindowManager.LayoutParams.SOFT_INPUT_STATE_UNSPECIFIED
         runCatching { wm.addView(content, lp) }
         panel = content
         panelLp = lp
@@ -384,18 +401,62 @@ class FloatBallService : Service() {
         return root
     }
 
-    private fun header(title: String, root: LinearLayout) {
+    private fun header(title: String, root: LinearLayout, suffix: String = "") {
         val row = LinearLayout(this)
         row.orientation = LinearLayout.HORIZONTAL
         row.gravity = Gravity.CENTER_VERTICAL
-        val t = UiKit.label(this, title, 13f, UiKit.SUB)
-        val tLp = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-        row.addView(t, tLp)
+        // 标题 + 附加信息（用时/上文来源）合成同一行；左侧 ≡ 也是拖动把手
+        val handle = UiKit.label(this, "≡", 15f, UiKit.SUB)
+        handle.setPadding(0, 0, UiKit.dp(this, 6f), 0)
+        row.addView(handle)
+        val t = UiKit.label(this, title, 13f, UiKit.INK)
+        if (suffix.isNotBlank()) {
+            row.addView(t, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+            val sfx = UiKit.label(this, suffix, 11f, UiKit.SUB)
+            sfx.isSingleLine = true
+            sfx.ellipsize = android.text.TextUtils.TruncateAt.END
+            row.addView(sfx, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        } else {
+            row.addView(t, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        }
         val style = UiKit.label(this, generator.styleShortLabel(currentStyle), 12f, UiKit.ACCENT)
         style.setPadding(UiKit.dp(this, 8f), UiKit.dp(this, 3f), UiKit.dp(this, 8f), UiKit.dp(this, 3f))
         style.background = UiKit.round(UiKit.CARD, 10f, UiKit.STROKE, 1f)
         style.setOnClickListener { cycleStyle() }
         row.addView(style)
+        // 按住标题行上下拖动，松手记住位置（避免只能固定挡某一处）
+        row.setOnTouchListener(object : View.OnTouchListener {
+            var downRaw = 0f
+            var startY = 0
+            var moved = false
+            val slop = android.view.ViewConfiguration.get(this@FloatBallService).scaledTouchSlop
+            override fun onTouch(v: View, e: android.view.MotionEvent): Boolean {
+                val lp = panelLp ?: return false
+                val content = panel ?: return false
+                when (e.actionMasked) {
+                    android.view.MotionEvent.ACTION_DOWN -> {
+                        downRaw = e.rawY; startY = lp.y; moved = false; return true
+                    }
+                    android.view.MotionEvent.ACTION_MOVE -> {
+                        val dy = e.rawY - downRaw
+                        if (!moved && kotlin.math.abs(dy) > slop) moved = true
+                        if (moved) {
+                            val maxTop = (resources.displayMetrics.heightPixels * 0.72f).toInt()
+                            lp.y = (startY + dy.toInt()).coerceIn(0, maxTop)
+                            runCatching { wm.updateViewLayout(content, lp) }
+                        }
+                        return true
+                    }
+                    android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_CANCEL -> {
+                        if (moved) {
+                            getSharedPreferences("musewrite_ui", MODE_PRIVATE).edit().putInt("panel_y", lp.y).apply()
+                        }
+                        return true
+                    }
+                }
+                return false
+            }
+        })
         root.addView(row)
     }
 
@@ -431,20 +492,10 @@ class FloatBallService : Service() {
 
     private fun showResult(result: Contract.GenerateResult.Ok) {
         val root = panelRoot()
-        header("灵感续 · 3 条候选", root)
-        val meta = LinearLayout(this)
-        meta.orientation = LinearLayout.HORIZONTAL
-        meta.gravity = Gravity.CENTER_VERTICAL
+        // 标题、用时、上文来源全部合成一行（原来标题一行 + req/ms/提示 又一行）
         val srcTag = if (lastSourceLabel.isEmpty()) "" else " · 上文：" + lastSourceLabel
-        val info = UiKit.label(
-            this,
-            "req " + result.reqId + " · " + result.elapsedMs + "ms" + srcTag + " · 点按写入，长按只复制",
-            11f,
-            UiKit.SUB,
-        )
-        info.setPadding(UiKit.dp(this, 6f), 0, 0, 0)
-        meta.addView(info)
-        root.addView(meta)
+        val secs = String.format(java.util.Locale.US, "%.1f", result.elapsedMs / 1000.0)
+        header("灵感续 · 3 条候选", root, " · " + secs + " 秒" + srcTag)
 
         val list = LinearLayout(this)
         list.orientation = LinearLayout.VERTICAL
@@ -550,6 +601,7 @@ class FloatBallService : Service() {
         generator.styles().forEach { s ->
             val chip = UiKit.chip(this, generator.styleShortLabel(s), s == currentStyle) {
                 currentStyle = s
+                persistStyle()
                 showPromptPanel()
             }
             val clp = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT)

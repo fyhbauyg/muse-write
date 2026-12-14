@@ -65,25 +65,117 @@ object Contract {
     }
 
     // ---------- §3.2 解析 ----------
+    private val THINK_BLOCK = Regex("(?is)<think(?:ing)?>.*?</think(?:ing)?>")
+    private val THINK_OPEN = Regex("(?i)<think(?:ing)?>")
+    private val THINK_CLOSE = Regex("(?i)</think(?:ing)?>")
+    private val THINK_ANY = Regex("(?i)</?think(?:ing)?>")
+
+    /** 去掉推理模型的 think 块与残留标签，只看最终答案（同 PC 端 _strip_think_markup）。 */
+    fun stripThinkMarkup(text: String): String {
+        var s = text.replace(ZERO_WIDTH, "")
+        if (THINK_OPEN.containsMatchIn(s)) {
+            s = THINK_BLOCK.replace(s, "")
+            if (THINK_OPEN.containsMatchIn(s)) {
+                s = if (THINK_CLOSE.containsMatchIn(s)) s.split(THINK_CLOSE).last() else s.split(THINK_OPEN).first()
+            }
+        }
+        return THINK_ANY.replace(s, "")
+    }
+
+    private fun matchingBracket(s: String, start: Int): Int {
+        var depth = 0
+        var inStr = false
+        var esc = false
+        for (i in start until s.length) {
+            val ch = s[i]
+            if (inStr) {
+                if (esc) esc = false else if (ch == '\\') esc = true else if (ch == '"') inStr = false
+            } else {
+                when (ch) {
+                    '"' -> inStr = true
+                    '[' -> depth++
+                    ']' -> { depth--; if (depth == 0) return i }
+                }
+            }
+        }
+        return -1
+    }
+
+    private fun parseArrayItems(body: String): List<String> {
+        val arr = runCatching { org.json.JSONArray(body) }.getOrNull() ?: return emptyList()
+        val out = mutableListOf<String>()
+        for (i in 0 until arr.length()) {
+            when (val v = arr.opt(i)) {
+                is String -> if (v.isNotBlank()) out += v
+                is org.json.JSONObject -> v.optString("text").takeIf { it.isNotBlank() }?.let { out += it }
+            }
+        }
+        return out
+    }
+
+    private fun jsonStringArrays(s: String): List<List<String>> {
+        val res = mutableListOf<List<String>>()
+        var i = 0
+        while (i < s.length) {
+            val j = s.indexOf('[', i)
+            if (j < 0) break
+            val e = matchingBracket(s, j)
+            if (e > j) {
+                val items = parseArrayItems(s.substring(j, e + 1))
+                if (items.isNotEmpty()) { res += items; i = e + 1; continue }
+            }
+            i = j + 1
+        }
+        return res
+    }
+
     fun extractCandidateTexts(content: String): List<String> {
-        var s = content.replace(Regex("[\\u200B-\\u200D\\uFEFF]"), "").trim()
-        s = s.replace(Regex("^\u0060\u0060\u0060[a-zA-Z]*\\s*"), "").replace(Regex("\u0060\u0060\u0060"), "").trim()
-        val from = s.indexOf('[')
-        val to = s.lastIndexOf(']')
+        // 兼容 Qwen 等推理模型：剥 think 标签；多个 JSON 数组取最后一个合法数组；重复引号 ""…"" 修复；引号串兜底
+        var s = stripThinkMarkup(content).trim()
+        if (s.isEmpty()) return emptyList()
+        val arrays = jsonStringArrays(s)
+        if (arrays.isNotEmpty()) return arrays.last()
+        val bracket = Regex("\\[[^\\[\\]]*\\]", RegexOption.DOT_MATCHES_ALL)
+        for (m in bracket.findAll(s)) {
+            val seg = m.value
+            if (!seg.contains("\"\"")) continue
+            val items = parseArrayItems(seg.replace("\"\"", "\""))
+            if (items.isNotEmpty()) return items
+        }
+        val looksJson = s.trimStart().startsWith("[") || s.contains("```json") || s.contains("]```") || s.contains("**/")
+        if (looksJson) {
+            val quoted = mutableListOf<String>()
+            val seen = mutableSetOf<String>()
+            val re = Regex("\"((?:[^\"\\\\]|\\\\.)*)\"")
+            for (m in re.findAll(s)) {
+                val raw = m.groupValues[1]
+                val valStr = (runCatching { org.json.JSONTokener("\"" + raw + "\"").nextValue() as? String }.getOrNull() ?: raw).trim()
+                if (valStr.isEmpty() || valStr in seen) continue
+                if (Regex("(?i)json|js|\\*\\*/|```\\w*").matches(valStr)) continue
+                seen += valStr
+                quoted += valStr
+            }
+            if (quoted.isNotEmpty()) return quoted
+        }
+        var noFence = s.replace(Regex("^\u0060\u0060\u0060[a-zA-Z]*\\s*"), "").replace(Regex("\u0060\u0060\u0060\\s*$"), "").trim()
+        noFence = noFence.replace("\u0060\u0060\u0060", "").trim()
+        val from = noFence.indexOf('[')
+        val to = noFence.lastIndexOf(']')
         if (from in 0 until to) {
-            runCatching { org.json.JSONArray(s.substring(from, to + 1)) }.getOrNull()?.let { arr ->
+            runCatching { org.json.JSONArray(noFence.substring(from, to + 1)) }.getOrNull()?.let { arr ->
                 val out = mutableListOf<String>()
                 for (i in 0 until arr.length()) {
                     when (val v = arr.opt(i)) {
-                        is String -> out += v
-                        is org.json.JSONObject -> v.optString("text").takeIf { it.isNotEmpty() }?.let { out += it }
+                        is String -> if (v.isNotBlank()) out += v
+                        is org.json.JSONObject -> v.optString("text").takeIf { it.isNotBlank() }?.let { out += it }
                     }
                 }
                 if (out.isNotEmpty()) return out
             }
         }
-        val lines = s.split('\n').map { it.trim() }.filter { it.isNotEmpty() }
-        return if (lines.size > 1) lines else if (s.isEmpty()) emptyList() else listOf(s)
+        val lines = noFence.split('\n').map { it.trim() }
+            .filter { it.isNotEmpty() && !Regex("(?i)</?think(?:ing)?>|\\*\\*/|```\\w*|json|js|\\[\\]?").matches(it) }
+        return if (lines.size > 1) lines else if (lines.isEmpty()) emptyList() else listOf(lines[0])
     }
 
     // ---------- §3.3 清洗 ----------
@@ -110,8 +202,19 @@ object Contract {
     }
 
     fun cleanCandidate(raw: String, minChars: Int = 8, maxChars: Int = 160, maxSentences: Int = 3): String? {
-        var s = raw.replace(ZERO_WIDTH, "").replace(Regex("\\r\\n?"), "\n")
+        var s = raw.replace(ZERO_WIDTH, "")
+        if (THINK_ANY.containsMatchIn(s)) {
+            s = stripThinkMarkup(s)
+            if (s.isBlank()) return null
+        }
+        s = s.replace(Regex("\\r\\n?"), "\n")
         s = s.replace(Regex("\\s+"), " ").trim()
+        // 剥掉推理服务包在候选外面的 markdown 小尾巴：**/ ```json ```js 等
+        s = s.replace(Regex("^\\*\\*/\\s*"), "")
+        s = s.replace(Regex("^\u0060\u0060\u0060(?:json|js|javascript)?\\s*", RegexOption.IGNORE_CASE), "")
+        s = s.replace(Regex("\\s*\\*\\*/\\s*\u0060\u0060\u0060(?:json|js|javascript)?\\s*$", RegexOption.IGNORE_CASE), "")
+        s = s.replace(Regex("\\s*\u0060\u0060\u0060(?:json|js|javascript)?\\s*$", RegexOption.IGNORE_CASE), "")
+        s = s.trim()
         s = s.replace(FENCE, "").trim()
         repeat(2) { s = s.replace(NUMBERING, "").trim() }
         repeat(2) {
