@@ -53,8 +53,10 @@ object UpdateChecker {
             found
         }.getOrDefault("")
         MwConfigStore.prefs(ctx).edit().putLong(PREF_LAST, System.currentTimeMillis()).apply()
-        log.i("update", "当前 " + cur + " / 最新 " + tag)
-        return if (newer(tag, cur)) Info(tag, page, notes, apkUrl) else null
+        val hasNew = newer(tag, cur)
+        val rel = when { hasNew -> "可更新到 $tag"; cur == tag -> "已是最新"; else -> "GitHub Release 较旧($tag)，当前版本更新，无需更新" }
+        log.i("update", "当前 $cur / GitHub Release $tag / $rel")
+        return if (hasNew) Info(tag, page, notes, apkUrl) else null
     }
 
     fun snooze(ctx: Context, days: Int) {

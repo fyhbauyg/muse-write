@@ -17,16 +17,16 @@ object LogViewer {
 
     fun readTail(ctx: Context, maxLines: Int = 400): String {
         val dir = logDir(ctx)
-        val files = dir.listFiles()?.sortedByDescending { it.lastModified() } ?: return "(还没有日志)"
-        if (files.isEmpty()) return "(还没有日志)"
+        // 只读当前活动日志（musewrite-YYYYMMDD.log）；旧版本归档 archive-v*.log 与 .1 轮转不混入导出
+        val active = Regex("^musewrite-\\d{8}\\.log$")
+        val files = (dir.listFiles() ?: emptyArray()).filter { it.isFile && active.matches(it.name) }.sortedByDescending { it.lastModified() }
         val sb = StringBuilder()
-        for (f in files.take(2)) {
-            sb.append("===== ").append(f.name).append(" =====\n")
-            val lines = runCatching { f.readLines() }.getOrDefault(emptyList())
-            sb.append(lines.takeLast(maxLines).joinToString("\n"))
-            if (sb.length > 200_000) break
-            sb.append("\n\n")
-        }
+        sb.append("# MuseWrite 日志导出 · 当前版本 ").append(MwLog.currentVersionLabel()).append(" · 仅含当前版本活动日志\n")
+        if (files.isEmpty()) { sb.append("(还没有日志)"); return sb.toString() }
+        val f = files.first()
+        sb.append("===== ").append(f.name).append(" =====\n")
+        val lines = runCatching { f.readLines() }.getOrDefault(emptyList())
+        sb.append(lines.takeLast(maxLines).joinToString("\n"))
         return sb.toString()
     }
 

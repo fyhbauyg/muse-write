@@ -15,7 +15,43 @@ class MwLog(private val ctx: Context, @Volatile var cfg: MwConfig) {
         @Volatile
         private var appCtx: Context? = null
 
-        fun attach(ctx: Context) { appCtx = ctx.applicationContext }
+        @Volatile private var attachedCtx: Context? = null
+        @Volatile private var attachedVersion: String = ""
+
+        fun attach(ctx: Context) {
+            val app = ctx.applicationContext
+            appCtx = app
+            val version = runCatching {
+                val pm = app.packageManager
+                val pkg = if (android.os.Build.VERSION.SDK_INT >= 33) pm.getPackageInfo(app.packageName, android.content.pm.PackageManager.PackageInfoFlags.of(0)) else @Suppress("DEPRECATION") pm.getPackageInfo(app.packageName, 0)
+                val name = pkg.versionName ?: "?"
+                val code = if (android.os.Build.VERSION.SDK_INT >= 28) pkg.longVersionCode else @Suppress("DEPRECATION") pkg.versionCode.toLong()
+                "$name($code)"
+            }.getOrDefault("?")
+            attachedVersion = version
+            if (attachedCtx === app) return
+            attachedCtx = app
+            // 版本变化就归档旧日志：同一天的旧版本行不再混进新版本日志，避免把 1.0.68 的 ping=false 误当成 1.0.70 的结果
+            runCatching {
+                val sp = app.getSharedPreferences("musewrite_log_meta", Context.MODE_PRIVATE)
+                val last = sp.getString("log_version", null)
+                val cfg = MwConfigStore.load(app)
+                val custom = cfg.str("log_dir")
+                val dir = if (custom.isNotBlank()) File(custom) else File(app.getExternalFilesDir(null) ?: app.filesDir, "logs")
+                if (last != null && last != version && dir.isDirectory) {
+                    val day = SimpleDateFormat("yyyyMMdd", Locale.CHINA).format(Date())
+                    val f = File(dir, "musewrite-" + day + ".log")
+                    if (f.exists()) {
+                        val archived = File(dir, "archive-v" + last.replace(Regex("[^0-9A-Za-z._()-]"), "_") + "-" + f.name.removePrefix("musewrite-"))
+                        if (archived.exists()) archived.delete()
+                        f.renameTo(archived)
+                    }
+                }
+                if (last != version) sp.edit().putString("log_version", version).commit()
+            }
+        }
+
+        fun currentVersionLabel(): String = attachedVersion
 
         /** 给没有 MwConfig 的底层组件（特权通道）写日志用；失败静默，绝不抛。 */
         fun tryLog(tag: String, msg: String) {
