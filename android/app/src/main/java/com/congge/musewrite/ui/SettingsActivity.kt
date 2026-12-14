@@ -11,6 +11,7 @@ import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.widget.ArrayAdapter
+import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -31,6 +32,7 @@ import com.congge.musewrite.core.MwErrors
 import com.congge.musewrite.core.MwLog
 import com.congge.musewrite.core.PromptPack
 import com.congge.musewrite.priv.BridgeManager
+import com.congge.musewrite.service.FloatBallService
 import com.congge.musewrite.service.ReaderService
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -57,6 +59,15 @@ class SettingsActivity : Activity() {
     private val edits = LinkedHashMap<String, EditText>()
     private val switches = LinkedHashMap<String, Switch>()
     private val spinners = LinkedHashMap<String, Spinner>()
+    private val uiChecks = LinkedHashMap<String, CheckBox>()
+    private val uiDefaults = linkedMapOf(
+        "ui_island_enabled" to true,
+        "notif_action_generate" to true,
+        "notif_action_style" to true,
+        "notif_action_toggle" to true,
+        "notif_action_panel" to true,
+        "notif_action_settings" to true,
+    )
 
     private lateinit var styleValues: List<String>
     private lateinit var styleLabels: List<String>
@@ -70,6 +81,7 @@ class SettingsActivity : Activity() {
         styleLabels = styleValues.map { pack.styleLabel(it) }
         setContentView(buildUi())
         bindValues()
+        bindUiChecks()
     }
 
     override fun onDestroy() {
@@ -181,7 +193,16 @@ class SettingsActivity : Activity() {
         spinnerField(root, "float_ball_tap_action", "点按悬浮球", listOf("generate", "panel"), listOf("直接生成三条", "只展开面板"))
         spinnerField(root, "float_ball_long_press_action", "长按悬浮球",
             listOf("custom_prompt", "style_picker"), listOf("弹自定义提示", "只换风格"))
-        switchField(root, "notification_enabled", "常驻通知栏按钮 notification_enabled")
+        switchField(root, "notification_enabled", "常驻通知栏按钮（总开关）")
+        // 入口多选：悬浮球（上面的开关）、顶部灵动岛胶囊、通知栏各快捷按钮可同时开启
+        root.addView(section("悬浮入口（可多选）"))
+        root.addView(UiKit.label(this, "想从哪儿触发都行，可以同时开多个。通知栏按钮用的是安卓自带的常驻通知操作，不需要 Shizuku；灵动岛是顶部居中的小胶囊浮窗（普通应用改不了系统状态栏，这是视觉近似）。", 12f, UiKit.SUB))
+        checkField(root, "ui_island_enabled", "顶部灵动岛胶囊（显示状态；点按生成，长按进设置）")
+        checkField(root, "notif_action_generate", "通知栏按钮：生成三条")
+        checkField(root, "notif_action_style", "通知栏按钮：换一种文风")
+        checkField(root, "notif_action_panel", "通知栏按钮：打开 / 收起候选面板")
+        checkField(root, "notif_action_toggle", "通知栏按钮：显示 / 收起悬浮球")
+        checkField(root, "notif_action_settings", "通知栏按钮：打开设置")
 
         // 日志
         root.addView(section("日志"))
@@ -331,6 +352,35 @@ class SettingsActivity : Activity() {
         return e
     }
 
+    private fun checkField(parent: LinearLayout, key: String, label: String) {
+        val cb = CheckBox(this)
+        cb.text = label
+        cb.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+        cb.setTextColor(UiKit.INK)
+        cb.setPadding(0, UiKit.dp(this, 4f), 0, UiKit.dp(this, 2f))
+        cb.isChecked = getSharedPreferences("musewrite_ui", MODE_PRIVATE).getBoolean(key, uiDefaults[key] ?: true)
+        parent.addView(cb)
+        uiChecks[key] = cb
+    }
+
+    private fun bindUiChecks() {
+        val sp = getSharedPreferences("musewrite_ui", MODE_PRIVATE)
+        for ((key, cb) in uiChecks) cb.isChecked = sp.getBoolean(key, uiDefaults[key] ?: true)
+    }
+
+    private fun saveUiChecks() {
+        val e = getSharedPreferences("musewrite_ui", MODE_PRIVATE).edit()
+        for ((key, cb) in uiChecks) e.putBoolean(key, cb.isChecked)
+        e.apply()
+    }
+
+    private fun resetUiChecks() {
+        val e = getSharedPreferences("musewrite_ui", MODE_PRIVATE).edit()
+        for ((key, def) in uiDefaults) e.putBoolean(key, def)
+        e.apply()
+        bindUiChecks()
+    }
+
     private fun switchField(parent: LinearLayout, key: String, label: String) {
         val s = Switch(this)
         s.text = label
@@ -442,6 +492,9 @@ class SettingsActivity : Activity() {
         }
         MwConfigStore.save(this, next)
         cfg = next
+        saveUiChecks()
+        // 让悬浮服务立刻重载：灵动岛显示/隐藏、通知栏按钮增减即时生效
+        runCatching { FloatBallService.start(this) }
         toast("已保存")
         finish()
     }
@@ -450,6 +503,8 @@ class SettingsActivity : Activity() {
         MwConfigStore.save(this, MwConfig.default())
         cfg = MwConfigStore.load(this)
         bindValues()
+        resetUiChecks()
+        runCatching { FloatBallService.start(this) }
         toast("已恢复默认值")
     }
 

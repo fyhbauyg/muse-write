@@ -62,6 +62,8 @@ class FloatBallService : Service() {
         const val ACTION_GENERATE = "com.congge.musewrite.action.GENERATE"
         const val ACTION_STYLE_NEXT = "com.congge.musewrite.action.STYLE_NEXT"
         const val ACTION_TOGGLE_BALL = "com.congge.musewrite.action.TOGGLE_BALL"
+    const val ACTION_SHOW_PANEL = "com.congge.musewrite.action.SHOW_PANEL"
+    const val ACTION_OPEN_SETTINGS = "com.congge.musewrite.action.OPEN_SETTINGS"
 
         private const val CHANNEL_ID = "musewrite_ball"
         private const val NOTIF_ID = 1001
@@ -103,6 +105,12 @@ class FloatBallService : Service() {
     /** 本轮上文取自哪里（输入框/剪贴板/文件），用来在候选面板上显示。 */
     @Volatile private var lastSourceLabel = ""
 
+    // ---- 灵动岛胶囊 + 通知栏快捷操作（入口可在设置里多选） ----
+    private var island: View? = null
+    private var islandLp: WindowManager.LayoutParams? = null
+    private var islandText: android.widget.TextView? = null
+    private var lastResult: Contract.GenerateResult.Ok? = null
+
     override fun onCreate() {
         super.onCreate()
         wm = getSystemService(Context.WINDOW_SERVICE) as WindowManager
@@ -114,6 +122,7 @@ class FloatBallService : Service() {
             return
         }
         if (cfg.floatBallEnabled) showBall()
+        syncIsland()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -126,10 +135,16 @@ class FloatBallService : Service() {
             ACTION_GENERATE -> startGenerate("")
             ACTION_STYLE_NEXT -> cycleStyle()
             ACTION_TOGGLE_BALL -> toggleBall()
+            ACTION_SHOW_PANEL -> togglePanelFromNotice()
+            ACTION_OPEN_SETTINGS -> openSettings()
             else -> {
-                if (canOverlay() && ball == null && cfg.floatBallEnabled) showBall()
+                if (canOverlay()) {
+                    if (cfg.floatBallEnabled) { if (ball == null) showBall() } else removeBall()
+                }
             }
         }
+        if (canOverlay()) syncIsland()
+        refreshNotification()
         return START_STICKY
     }
 
@@ -141,6 +156,7 @@ class FloatBallService : Service() {
         scope.cancel()
         removePanel()
         removeBall()
+        removeIsland()
         runCatching { stopForeground(true) }
         super.onDestroy()
     }
@@ -206,11 +222,98 @@ class FloatBallService : Service() {
             .setContentIntent(open)
             .setOngoing(true)
         if (cfg.notificationEnabled) {
-            b.addAction(Notification.Action.Builder(icon, getString(R.string.notif_action_generate), pending(ACTION_GENERATE)).build())
-            b.addAction(Notification.Action.Builder(icon, getString(R.string.notif_action_style), pending(ACTION_STYLE_NEXT)).build())
-            b.addAction(Notification.Action.Builder(icon, getString(R.string.notif_action_toggle), pending(ACTION_TOGGLE_BALL)).build())
+            // 通知栏快捷操作：每一项都可在设置 →「悬浮入口（可多选）」里单独开关（默认全开）
+            // 用系统 Notification.Action / PendingIntent 实现，不需要 Shizuku、不需要读别人的通知。
+            val up = uiPrefs()
+            if (up.getBoolean("notif_action_generate", true))
+                b.addAction(Notification.Action.Builder(icon, "生成三条", pending(ACTION_GENERATE)).build())
+            if (up.getBoolean("notif_action_style", true))
+                b.addAction(Notification.Action.Builder(icon, "换文风", pending(ACTION_STYLE_NEXT)).build())
+            if (up.getBoolean("notif_action_panel", true))
+                b.addAction(Notification.Action.Builder(icon, "候选面板", pending(ACTION_SHOW_PANEL)).build())
+            if (up.getBoolean("notif_action_toggle", true))
+                b.addAction(Notification.Action.Builder(icon, "悬浮球", pending(ACTION_TOGGLE_BALL)).build())
+            if (up.getBoolean("notif_action_settings", true))
+                b.addAction(Notification.Action.Builder(icon, "设置", pending(ACTION_OPEN_SETTINGS)).build())
         }
         return b.build()
+    }
+
+    /** 设置保存后刷新常驻通知（按钮增减立即生效，不用等重启）。 */
+    private fun refreshNotification() {
+        if (!running) return
+        runCatching {
+            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            nm.notify(NOTIF_ID, buildNotification())
+        }
+    }
+
+    /** 通知栏「候选面板」按钮：有上批结果就重新展示；再点一次收起。 */
+    private fun togglePanelFromNotice() {
+        if (panel != null) {
+            removePanel()
+            return
+        }
+        val last = lastResult
+        if (last != null) showResult(last) else showIdlePanel()
+    }
+
+    // ---------- 灵动岛胶囊（顶部状态条） ----------
+    private fun uiPrefs() = getSharedPreferences("musewrite_ui", MODE_PRIVATE)
+
+    private fun islandIdleText(): String = "● 灵感续 · " + generator.styleShortLabel(currentStyle)
+
+    private fun setIslandState(text: String) {
+        runCatching { islandText?.text = text }
+    }
+
+    private fun removeIsland() {
+        island?.let { runCatching { wm.removeView(it) } }
+        island = null
+        islandLp = null
+        islandText = null
+    }
+
+    /** 普通应用没法改系统状态栏（苹果式硬件岛），这里用顶部居中的小胶囊浮窗模拟「灵动岛」：
+     *  只占很小一块，不挡底部输入框/键盘；点按生成，长按进设置。 */
+    private fun showIsland() {
+        if (island != null || !canOverlay()) return
+        val pill = android.widget.TextView(this)
+        pill.text = islandIdleText()
+        pill.textSize = 13f
+        pill.setTextColor(android.graphics.Color.parseColor("#B7F4D8"))
+        pill.gravity = Gravity.CENTER
+        pill.isSingleLine = true
+        val ph = UiKit.dp(this, 14f)
+        val pv = UiKit.dp(this, 6f)
+        pill.setPadding(ph, pv, ph, pv)
+        pill.background = UiKit.round(
+            android.graphics.Color.parseColor("#E61A2823"), 22f,
+            android.graphics.Color.parseColor("#2F6F5B"), 1f,
+        )
+        pill.setOnClickListener { startGenerate("") }
+        pill.setOnLongClickListener { openSettings(); true }
+        val lp = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
+            PixelFormat.TRANSLUCENT,
+        )
+        lp.gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+        lp.y = UiKit.dp(this, 8f)
+        runCatching { wm.addView(pill, lp) }.onSuccess {
+            island = pill; islandLp = lp; islandText = pill
+            log.i("ui", "island shown")
+        }.onFailure { log.w("ui", "island add failed " + (it.message ?: "")) }
+    }
+
+    private fun syncIsland() {
+        if (uiPrefs().getBoolean("ui_island_enabled", true)) {
+            if (island == null) showIsland()
+        } else {
+            removeIsland()
+        }
     }
 
     private fun simpleNotification(): Notification =
@@ -355,6 +458,7 @@ class FloatBallService : Service() {
         val idx = styles.indexOf(currentStyle).let { if (it < 0) 0 else it }
         currentStyle = styles[(idx + 1) % styles.size]
         persistStyle()
+        if (lastResult == null) setIslandState(islandIdleText())
         toast("风格：" + generator.styleShortLabel(currentStyle))
     }
 
@@ -478,6 +582,7 @@ class FloatBallService : Service() {
     }
 
     private fun showLoading(prompt: String) {
+        setIslandState("◌ 灵感续 · 续写中…")
         val root = panelRoot()
         header("灵感续 · 生成中", root)
         val hint = UiKit.label(this, if (prompt.isBlank()) "正在让模型写三条候选…" else "正在按「" + prompt + "」写三条候选…", 13f, UiKit.SUB)
@@ -491,6 +596,8 @@ class FloatBallService : Service() {
     }
 
     private fun showResult(result: Contract.GenerateResult.Ok) {
+        lastResult = result
+        setIslandState("● 灵感续 · 已出 " + result.candidates.size + " 条")
         val root = panelRoot()
         // 标题、用时、上文来源全部合成一行（原来标题一行 + req/ms/提示 又一行）
         val srcTag = if (lastSourceLabel.isEmpty()) "" else " · 上文：" + lastSourceLabel
@@ -539,6 +646,7 @@ class FloatBallService : Service() {
     }
 
     private fun showFail(f: Contract.GenerateResult.Fail) {
+        setIslandState("● 灵感续 · 出错了")
         val root = panelRoot()
         header("灵感续 · 没拿到 3 条", root)
         val code = UiKit.label(this, f.code, 12f, UiKit.WARN)
