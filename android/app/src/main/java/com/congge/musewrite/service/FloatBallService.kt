@@ -795,7 +795,7 @@ class FloatBallService : Service() {
                 val cm = getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
                 cm.primaryClip?.getItemAt(0)?.coerceToText(this)?.toString().orEmpty()
             }.getOrDefault("")
-            if (clip.length >= 10) {
+            if (clip.trim().isNotEmpty()) {
                 context = com.congge.musewrite.core.ContextWindow.extract(clip, clip.length, cfg.contextChars)
                 lastSourceLabel = "剪贴板"
                 log.i("ui", "无障碍读不到正文，改用剪贴板作上文 len=" + context.length)
@@ -811,7 +811,7 @@ class FloatBallService : Service() {
                 val fileText = runCatching {
                     com.congge.musewrite.core.TextExtract.read(this, android.net.Uri.parse(uriStr))
                 }.getOrNull().orEmpty()
-                if (fileText.length >= 10) {
+                if (fileText.trim().isNotEmpty()) {
                     context = com.congge.musewrite.core.ContextWindow.extract(fileText, fileText.length, cfg.contextChars)
                     lastSourceLabel = "指定文件"
                     log.i("ui", "无障碍/剪贴板都拿不到，改用指定文件作法上文 len=" + context.length)
@@ -820,7 +820,14 @@ class FloatBallService : Service() {
         }
         if (context.isEmpty()) {
             log.w("ui", "读上文失败 code=" + (if (read.ok) "MW-E160" else read.code))
-            showError(if (read.ok) "MW-E160" else read.code)
+            if (read.code == "MW-E141" && (src == "auto" || src == "clipboard")) {
+                // 微信等自绘输入框不暴露给无障碍：直接把原因和可执行办法说出来
+                showFail(Contract.GenerateResult.Fail("MW-E141",
+                    "找不到可自动读取的输入框（微信这类自绘输入框常见），剪贴板里也没有可用的文字。",
+                    "在输入框里长按 → 全选 → 复制，再点「再试一次」。设置 →「从哪儿取上文」可改为剪贴板。"))
+            } else {
+                showError(if (read.ok) "MW-E160" else read.code)
+            }
             return
         }
         log.i("ui", "上文已取到 len=" + context.length)

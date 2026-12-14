@@ -266,7 +266,7 @@ class ReaderService : AccessibilityService() {
             logger().i("a11y", "caret unusable(selStart=" + target.selStart + ")，改用正文末尾作上文")
             ctx = ContextWindow.extract(target.text, target.text.length, contextChars)
         }
-        if (ctx.trim().length < 4) return ReadResult(false, "", "MW-E160")
+        if (ctx.trim().isEmpty()) return ReadResult(false, "", "MW-E160")   // 与 PC 一致：只要有字就生成，不再卡 4 字/10 字门槛
         logger().d("a11y", "read ctx_chars=" + ctx.length + " sel=" + target.selStart + "/" + target.text.length)
         return ReadResult(true, ctx, "")
     }
