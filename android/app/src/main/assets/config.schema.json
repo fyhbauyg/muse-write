@@ -57,7 +57,11 @@
     "hotkeys_enabled",
     "hotkey_settings",
     "hotkey_hide",
-    "ball_enabled"
+    "ball_enabled",
+    "person_view",
+    "psych",
+    "context_source",
+    "context_file"
   ],
   "properties": {
     "schema_version": {
@@ -405,6 +409,46 @@
       "type": "boolean",
       "default": true,
       "description": "显示屏幕常驻的圆形「续」悬浮球（左键续写、拖动、右键菜单）"
+    },
+    "person_view": {
+      "type": "string",
+      "enum": [
+        "auto",
+        "third_objective",
+        "third_limited",
+        "third_omniscient",
+        "first",
+        "second"
+      ],
+      "default": "auto",
+      "description": "人称与视角：auto 跟随文风预设"
+    },
+    "psych": {
+      "type": "string",
+      "enum": [
+        "auto",
+        "none",
+        "light",
+        "free"
+      ],
+      "default": "auto",
+      "description": "心理描写自由度"
+    },
+    "context_source": {
+      "type": "string",
+      "enum": [
+        "auto",
+        "accessibility",
+        "clipboard",
+        "file"
+      ],
+      "default": "auto",
+      "description": "从哪儿取上文：自动/选中文字/剪贴板/文件"
+    },
+    "context_file": {
+      "type": "string",
+      "default": "",
+      "description": "上文文件路径（txt/md/docx）"
     }
   }
 }

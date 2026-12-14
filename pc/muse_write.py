@@ -5,7 +5,7 @@
 灵感续（MuseWrite）PC 端 —— 单文件实现。
 
 契约真源：../spec/CONTRACT.md（v1 FROZEN）。本文件不得偏离契约里的：
-  1) 配置 53 字段同名同义（spec/config.schema.json）
+  1) 配置 57 字段同名同义（spec/config.schema.json）
   2) 提示词唯一真源 spec/prompt/continue_v1.txt（构建期由 shared/scripts/sync_prompt.mjs 同步到 pc/resources）
   3) 候选三句协议：宽松解析 + C1..C9 清洗 + 去重 + 四级降级
   4) PC 回填：记录前台窗口 → Ctrl+C 取选区 → 剪贴板 + Ctrl+V
@@ -60,7 +60,7 @@ from datetime import datetime
 REPO_URL = "https://github.com/fyhbauyg/muse-write"
 APP_NAME = "灵感续"
 APP_ID = "MuseWrite"
-VERSION = "1.0.50"
+VERSION = "1.0.52"
 CONTRACT_VERSION = 1
 CANDIDATE_COUNT = 3
 USER_AGENT = "MuseWrite/1.0 (pc)"
@@ -152,6 +152,10 @@ DEFAULT_CONFIG = {
     "context_chars": 1200,
     "context_mode": "cursor_prefix",
     "style_preset": "default",
+    "person_view": "auto",
+    "psych": "auto",
+    "context_source": "auto",
+    "context_file": "",
     "system_extra": "",
     "min_chars": 8,
     "max_chars": 160,
@@ -426,6 +430,182 @@ def load_pack(path=""):
         raise FileNotFoundError("找不到提示词包 continue_v1.txt（应在 pc/resources/prompt/ 或 spec/prompt/）")
     with open(found, "r", encoding="utf-8-sig") as fh:
         return parse_pack(fh.read())
+
+
+
+# ============================================================================
+# 与手机端同步的写作自由度：人称与视角 / 心理描写 / 自动选文风 / 取材来源
+# ============================================================================
+PERSON_LABELS = {
+    "auto": "自动（跟随文风预设）",
+    "third_objective": "第三人称客观（只写外部动作，不写任何人的心理）",
+    "third_limited": "第三人称限知（只写主角看到听到的）",
+    "third_omniscient": "第三人称全知（其他人物的心思也能写）",
+    "first": "第一人称「我」",
+    "second": "第二人称「你」",
+}
+PSYCH_LABELS = {
+    "auto": "自动（跟随文风预设）",
+    "none": "不写心理（只用动作、环境、对话推进）",
+    "light": "少量心理（点到为止）",
+    "free": "心理自由（可以大段内心独白）",
+}
+CONTEXT_SOURCE_LABELS = {
+    "auto": "自动：选中文字 → 剪贴板 → 文件",
+    "accessibility": "只要选中文字（复制选区）",
+    "clipboard": "只要剪贴板（先复制再生成）",
+    "file": "只要文件（下面选的那个）",
+}
+ENUM_LABELS = {"person_view": PERSON_LABELS, "psych": PSYCH_LABELS, "context_source": CONTEXT_SOURCE_LABELS}
+ENUM_VALUE_BY_LABEL = {k: {v: k for k, v in m.items()} for k, m in ENUM_LABELS.items()}
+STYLE_KEY_BY_LABEL = {"默认文风": "default", "动作": "action", "氛围": "atmosphere", "对话": "dialogue", "悬疑": "suspense", "古风": "ancient"}
+
+
+def person_hint(v):
+    return {
+        "third_objective": "第三人称客观（摄像机视角）：像摄影机一样只写外部可观察的动作、表情、场景和对话；不进入任何人物（包括主角）的内心，不写「他想」「他感到」「他知道」这类句子。",
+        "third_limited": "第三人称限知：只写主角能看到听到感知到的，不越界写别人心里想什么。",
+        "third_omniscient": "第三人称全知：可以写其他人物的内心和全局状况。",
+        "first": "第一人称：用「我」来叙述。",
+        "second": "第二人称：用「你」来叙述。",
+    }.get(str(v or "auto"), "")
+
+
+def psych_hint(v):
+    return {
+        "none": "不写心理描写：只用动作、环境、对话推进，不要「他想」「他觉得」这类内心句。",
+        "light": "心理描写点到为止：最多一句，不展开。",
+        "free": "心理描写自由：可以写内心活动和情绪流动。",
+    }.get(str(v or "auto"), "")
+
+
+def preference_hints(cfg):
+    """把三轴设置翻成给模型的【作者偏好】文本；system_extra 永远放最后（优先级最高）。"""
+    parts = []
+    h1 = person_hint(cfg.get("person_view"))
+    h2 = psych_hint(cfg.get("psych"))
+    if h1:
+        parts.append(h1)
+    if h2:
+        parts.append(h2)
+    user = str(cfg.get("system_extra") or "").strip()
+    if user:
+        parts.append(user)
+    return "\n".join(parts)
+
+
+# ---- 自动选文风：和 Android StylePicker.kt 同源（tools/style_fingerprint.py） ----
+_STYLE_PSYCH_WORDS = ["心想", "觉得", "感到", "意识到", "心里", "情绪", "思绪", "记得", "似乎", "仿佛",
+                      "难过", "开心", "愤怒", "害怕", "犹豫", "沉默", "怔", "恍惚"]
+_STYLE_DIALOGUE_MARKS = ["“", "「", "『", "\""]
+
+
+def _style_count(s, sub):
+    if not sub:
+        return 0
+    return s.count(sub)
+
+
+def style_analyze(text):
+    clean = text.strip()
+    sentences = [x.strip() for x in re.split(r"[。！？…\n]", clean) if x.strip()]
+    avg = (sum(len(x) for x in sentences) / len(sentences)) if sentences else 0.0
+    short_ratio = (sum(1 for x in sentences if len(x) <= 12) / len(sentences)) if sentences else 0.0
+    lines = clean.split("\n")
+    dialogue_lines = sum(1 for l in lines if any(m in l for m in _STYLE_DIALOGUE_MARKS))
+    dialogue_ratio = (dialogue_lines / len(lines)) if lines else 0.0
+    psych = sum(clean.count(w) for w in _STYLE_PSYCH_WORDS)
+    psych_ratio = (psych * 100.0 / len(clean)) if clean else 0.0
+    n = max(len(clean), 1)
+    first = (clean.count("我") + clean.count("我们")) / n
+    second = (clean.count("你") + clean.count("你们")) / n
+    third = (clean.count("他") + clean.count("她") + clean.count("他们")) / n
+    quotes = sum(clean.count(m) for m in _STYLE_DIALOGUE_MARKS) / n
+    ellipsis = clean.count("…") / n
+    return {"avg": avg, "short": short_ratio, "dialogue": dialogue_ratio, "psych": psych_ratio,
+            "first": first, "second": second, "third": third, "quotes": quotes, "ellipsis": ellipsis, "length": len(clean)}
+
+
+STYLE_PROFILE_LABELS = {
+    "third_limited_baimiao": "第三人称限知 · 白描", "third_limited_wangwen": "第三人称限知 · 网文",
+    "third_limited_lenglie": "第三人称限知 · 冷冽", "third_limited_xuanyi": "第三人称限知 · 悬疑",
+    "third_limited_gudian": "第三人称限知 · 古风", "third_limited_yishi": "第三人称限知 · 意识流",
+    "third_omniscient_classic": "第三人称全知 · 白描", "first_baimiao": "第一人称 · 白描",
+    "first_inner": "第一人称 · 心理自由", "second_person": "第二人称 · 白描",
+    "third_limited_action": "第三人称限知 · 动作", "third_limited_romance": "第三人称限知 · 情感",
+}
+
+
+def style_pick(text):
+    """拿用户自己的文章算指纹，返回 {profile,label,style_id,style_label,person_view,psych,reason,length} 或 None。"""
+    fp = style_analyze(text or "")
+    if fp["length"] < 40:
+        return None
+    person = "second" if (fp["second"] > fp["first"] and fp["second"] > fp["third"]) else ("first" if fp["first"] > fp["third"] else "third")
+    slow = fp["avg"] >= 26
+    fast = fp["avg"] <= 16
+    talkative = fp["dialogue"] >= 0.35 or fp["quotes"] >= 0.004
+    quiet = fp["dialogue"] <= 0.12
+    inner = fp["psych"] >= 0.30
+    if person == "second":
+        profile = "second_person"
+    elif person == "first":
+        profile = "first_inner" if inner else "first_baimiao"
+    elif inner and slow:
+        profile = "third_limited_yishi"
+    elif inner:
+        profile = "third_limited_romance"
+    elif fast and quiet:
+        profile = "third_limited_lenglie"
+    elif fast and talkative:
+        profile = "third_limited_wangwen"
+    elif fast:
+        profile = "third_limited_action"
+    elif slow:
+        profile = "third_limited_xuanyi"
+    elif talkative:
+        profile = "third_limited_romance"
+    elif fp["avg"] >= 30:
+        profile = "third_omniscient_classic"
+    else:
+        profile = "third_limited_baimiao"
+    style_map = {
+        "third_limited_lenglie": "action", "third_limited_action": "action", "third_limited_wangwen": "action",
+        "third_limited_xuanyi": "suspense", "third_limited_gudian": "ancient", "third_limited_romance": "dialogue",
+        "third_limited_yishi": "atmosphere", "third_limited_baimiao": "atmosphere",
+        "third_omniscient_classic": "atmosphere", "first_baimiao": "atmosphere", "second_person": "atmosphere",
+        "first_inner": "atmosphere",
+    }
+    sid = style_map.get(profile, "default")
+    pv = {"first_baimiao": "first", "first_inner": "first", "second_person": "second",
+          "third_omniscient_classic": "third_omniscient",
+          "third_limited_baimiao": "third_objective", "third_limited_lenglie": "third_objective",
+          "third_limited_action": "third_objective"}.get(profile, "third_limited")
+    ps = {"first_inner": "free", "third_limited_yishi": "free", "third_limited_romance": "free",
+          "third_limited_xuanyi": "light", "second_person": "light"}.get(profile, "none")
+    reason = "人称=%s 平均句长=%.1f 短句率=%.0f%% 对话行比=%.0f%% 心理词密度=%.2f" % (
+        person, fp["avg"], fp["short"] * 100, fp["dialogue"] * 100, fp["psych"])
+    return {"profile": profile, "label": STYLE_PROFILE_LABELS.get(profile, profile), "style_id": sid,
+            "style_label": style_label_zh(sid), "person_view": pv, "psych": ps, "reason": reason, "length": fp["length"]}
+
+
+def read_context_file(path):
+    """读用户选的上文文件：txt / md 直读，.docx 解出正文；其它按文本尽力读。"""
+    path = expand_path(str(path or ""))
+    if not path or not os.path.isfile(path):
+        raise FileNotFoundError("找不到上文文件：" + str(path))
+    low = path.lower()
+    if low.endswith(".docx"):
+        import zipfile
+        with zipfile.ZipFile(path) as z:
+            xml = z.read("word/document.xml").decode("utf-8", "ignore")
+        xml = re.sub(r"</w:p>", "\n", xml)
+        xml = re.sub(r"<w:tab[^>]*/>", "\t", xml)
+        xml = re.sub(r"<[^>]+>", "", xml)
+        import html as _html
+        return _html.unescape(xml).strip()
+    with open(path, "r", encoding="utf-8-sig", errors="ignore") as fh:
+        return fh.read()
 
 
 def render_messages(pack, opts):
@@ -1110,10 +1290,10 @@ def generate_with_fallback(pack, cfg, ctx, call_model, log=None, req_id="", canc
         opts["n"] = 1
         opts["temperature"] = temperature
         opts["avoid"] = avoid
-        base_extra = str(cfg.get("system_extra") or ctx.get("system_extra") or "")
-        if extra_system:
-            base_extra = (base_extra + "\n" + extra_system).strip()
-        opts["system_extra"] = base_extra
+        hint = str(ctx.get("author_hints") or "").strip()
+        base_extra = str(cfg.get("system_extra") or ctx.get("system_extra") or "").strip()
+        parts = [p for p in (hint, base_extra, (extra_system or "").strip()) if p]
+        opts["system_extra"] = "\n".join(parts)
         rendered = render_messages(pack, opts)
         content = call_model({"messages": build_messages(rendered), "temperature": temperature,
                               "max_tokens": cfg.get("max_tokens"), "rendered": rendered})
@@ -1829,6 +2009,18 @@ class HotkeyManager:
 # 悬浮窗（无边框 / 置顶 / 不进任务栏 / 不抢焦点）
 # ============================================================================
 
+STYLE_LABELS_ZH = {
+    "default": "默认文风", "action": "动作", "atmosphere": "氛围",
+    "dialogue": "对话", "suspense": "悬疑", "ancient": "古风",
+}
+
+
+def style_label_zh(key):
+    """提示词包里的英文风格 key → 界面上看得懂的中文名。"""
+    k = str(key or "default")
+    return STYLE_LABELS_ZH.get(k, k)
+
+
 class Overlay:
     WIDTH = 568
     BG = "#1b1d22"
@@ -1975,17 +2167,11 @@ class Overlay:
         self.candidates = []
         self._reset_cards()
         self.cards[0]["text"].configure(text="灵感续已就绪（v" + VERSION + "）")
-        if bool(self.app.cfg.get("hotkeys_enabled", True)):
-            gen = str(self.app.cfg.get("hotkey_generate") or "Ctrl+Alt+Space")
-            st = str(self.app.cfg.get("hotkey_settings") or "Ctrl+Alt+S")
-            self.cards[1]["text"].configure(text=gen + "　生成三条候选")
-            self.cards[2]["text"].configure(text=st + "　打开设置")
-        else:
-            self.cards[1]["text"].configure(text="快捷键总开关已关闭")
-            self.cards[2]["text"].configure(text="到设置 →「快捷键与触发」里打开")
+        self.cards[1]["text"].configure(text="点左下角绿色「续」球，或双击托盘图标：生成三条候选")
+        self.cards[2]["text"].configure(text="右键「续」球 / 托盘图标：打开设置、退出")
         self.meta_label.configure(text="后台待命中", fg=self.MUTED)
         self.status_label.configure(text="选中后点卡片写入，右键只复制。")
-        self.hint_label.configure(text=str(seconds) + " 秒后自动收起 · Ctrl+Alt+X 立即收起")
+        self.hint_label.configure(text="")
         self.show(min_height=168)
         try:
             self.win.after(int(seconds * 1000), self.hide)
@@ -2015,7 +2201,7 @@ class Overlay:
         self.cards[0]["text"].configure(text="正在续写…")
         self.meta_label.configure(text="请求中", fg=self.MUTED)
         self.status_label.configure(text="正在请求模型；等三条候选出来再选。")
-        self.hint_label.configure(text="Esc 关掉面板 · Ctrl+Alt+X 随时收起")
+        self.hint_label.configure(text="Esc 可关掉面板")
         self.show()
 
     def show_result(self, res):
@@ -2029,11 +2215,9 @@ class Overlay:
             else:
                 entry["text"].configure(text="（这条空着，点「换一批」再来）", fg=self.MUTED)
         badge = " · 降级补足" if res.get("degraded") else ""
-        self.meta_label.configure(text="%s · %d ms%s" % (res.get("style") or "default", int(res.get("elapsed_ms") or 0), badge), fg=self.MUTED)
+        self.meta_label.configure(text="%s · 用时 %.1f 秒%s" % (style_label_zh(res.get("style")), float(res.get("elapsed_ms") or 0) / 1000.0, badge), fg=self.MUTED)
         self.status_label.configure(text="点一张卡片直接回填；↑↓ 选、Enter 确认；右键只复制。")
-        self.hint_label.configure(text="热键：%s 生成 · %s / %s / %s 直接选第 1/2/3 条 · Ctrl+Alt+S 设置" % (
-            self.app.cfg.get("hotkey_generate"), self.app.cfg.get("hotkey_insert_1"),
-            self.app.cfg.get("hotkey_insert_2"), self.app.cfg.get("hotkey_insert_3")))
+        self.hint_label.configure(text="")
         self.select(0, repaint=False)
         self._paint(self.index)
         self.show()
@@ -2088,7 +2272,11 @@ FIELD_TABS = [
         ("max_tokens", "最大 tokens", "int", "32 ~ 2048，三条候选实测 200 以内"),
         ("context_chars", "上文长度", "int", "从光标前最多取多少字，100 ~ 4000"),
         ("context_mode", "取上文方式", "enum", "当前只有 cursor_prefix（光标前文本）"),
-        ("style_preset", "风格预设", "style", "读提示词包里的 [style.*] 段"),
+        ("context_source", "从哪儿取上文", "enum", "自动＝选中文字→剪贴板→文件；也可只用剪贴板或只用文件"),
+        ("context_file", "上文文件（txt / md / docx）", "file", "「从哪儿取上文」选「只要文件」或自动兜底时读它"),
+        ("person_view", "人称与视角", "enum", "自由度 1：谁在说。自动＝跟随文风预设；第三人称客观＝只写外部动作，谁的心理都不写"),
+        ("psych", "心理描写", "enum", "自由度 2：能不能写心里想什么。自动＝跟随文风预设"),
+        ("style_preset", "文风", "style", "自由度 3：句子长什么样。读提示词包里的 [style.*] 段；下方可按你的文章自动推荐"),
         ("system_extra", "作者偏好（可空）", "text", "追加到 system 末尾，最多 200 字"),
         ("min_chars", "候选最短字数", "int", "短于这个值直接丢弃"),
         ("max_chars", "候选最长字数", "int", "超出按句号截断"),
@@ -2234,18 +2422,26 @@ def apply_mw_theme(root):
 
 
 class SettingsDialog:
+    WIN_BG = "#F3F3F3"
+    WIN_CARD = "#FFFFFF"
+    WIN_TEXT = "#1A1A1A"
+    WIN_MUTED = "#6B6B6B"
+    WIN_BORDER = "#E3E3E3"
+
     def __init__(self, app):
         self.app = app
         self.cfg = dict(app.cfg)
         self.vars = {}
         self.kinds = {}
         self.widgets = {}
+        self.pages = []
+        self.nav_items = []
         self.win = tk.Toplevel(app.root)
         apply_window_icon(self.win)
         self.win.title("灵感续 · 设置")
-        self.win.geometry("820x720")
-        self.win.minsize(760, 600)
-        self.win.configure(bg=MW_PALETTE["bg"])
+        self.win.geometry("880x640")
+        self.win.minsize(800, 580)
+        self.win.configure(bg=self.WIN_BG)
         self.win.protocol("WM_DELETE_WINDOW", self.close)
         self.schema = load_schema() or {}
         self.enums = {}
@@ -2253,62 +2449,107 @@ class SettingsDialog:
             if isinstance(spec, dict) and isinstance(spec.get("enum"), list):
                 self.enums[key] = list(spec["enum"])
         self.styles = app.pack.style_names() or ["default"]
+        BG = self.WIN_BG
+        nav_font = ("Microsoft YaHei UI", 10)
+        nav_font_b = ("Microsoft YaHei UI", 10, "bold")
 
-        # 顶部标题区
-        header = ttk.Frame(self.win, style="Bar.TFrame")
-        header.pack(fill="x", padx=20, pady=(16, 8))
-        left = ttk.Frame(header, style="Bar.TFrame")
-        left.pack(side="left")
-        ttk.Label(left, text="灵感续", style="Title.TLabel").pack(anchor="w")
-        ttk.Label(left, text="设置  ·  v" + VERSION, style="Sub.TLabel").pack(anchor="w", pady=(1, 0))
-        ttk.Label(header, text="Ctrl+Alt+Space 生成     Ctrl+Alt+S 设置     Ctrl+Alt+X 收起", style="Muted.TLabel").pack(side="right", anchor="s", pady=(0, 3))
+        shell = tk.Frame(self.win, bg=BG)
+        shell.pack(fill="both", expand=True)
 
-        # 选项卡 + 每页一张白色卡片（可滚动）
-        notebook = ttk.Notebook(self.win)
-        notebook.pack(fill="both", expand=True, padx=16, pady=(2, 0))
-        for tab_name, specs in FIELD_TABS:
-            outer = ttk.Frame(notebook, style="Card.TFrame")
-            notebook.add(outer, text=tab_name)
-            canvas = tk.Canvas(outer, bg=MW_PALETTE["card"], highlightthickness=0, bd=0)
-            vsb = ttk.Scrollbar(outer, orient="vertical", command=canvas.yview)
+        # ---------- 左侧导航（仿 Win11 设置的纵向导航，紧凑） ----------
+        sidebar = tk.Frame(shell, bg=BG, width=178)
+        sidebar.pack(side="left", fill="y", padx=(10, 0), pady=(8, 8))
+        sidebar.pack_propagate(False)
+
+        brand = tk.Frame(sidebar, bg=BG)
+        brand.pack(fill="x", padx=10, pady=(2, 10))
+        tk.Label(brand, text="灵感续", bg=BG, fg=self.WIN_TEXT, font=("Microsoft YaHei UI", 13, "bold")).pack(anchor="w")
+        tk.Label(brand, text="设置 · v" + VERSION, bg=BG, fg=self.WIN_MUTED, font=("Microsoft YaHei UI", 8)).pack(anchor="w")
+
+        for i, (tab_name, specs) in enumerate(FIELD_TABS):
+            rowf = tk.Frame(sidebar, bg=BG)
+            rowf.pack(fill="x", pady=1)
+            bar = tk.Frame(rowf, bg=BG, width=3, height=28)
+            bar.pack(side="left", fill="y")
+            bar.pack_propagate(False)
+            btn = tk.Button(rowf, text="  " + tab_name, anchor="w", bd=0, relief="flat", bg=BG, fg=self.WIN_TEXT,
+                            activebackground="#E7EFEA", activeforeground=self.WIN_TEXT, font=nav_font,
+                            padx=8, pady=4, cursor="hand2", highlightthickness=0,
+                            command=lambda idx=i: self._select_page(idx))
+            btn.pack(side="left", fill="x", expand=True)
+            self.nav_items.append({"row": rowf, "bar": bar, "btn": btn})
+
+        # 侧栏底部：关于信息
+        about = tk.Frame(sidebar, bg=BG)
+        about.pack(side="bottom", fill="x", padx=10, pady=(8, 0))
+        tk.Frame(about, bg=self.WIN_BORDER, height=1).pack(fill="x", pady=(0, 8))
+        link = tk.Label(about, text="项目主页 / 更新日志\n" + REPO_URL, bg=BG, fg="#0067C0",
+                        font=("Microsoft YaHei UI", 8), justify="left", anchor="w", cursor="hand2", wraplength=158)
+        link.pack(anchor="w")
+        link.bind("<Button-1>", lambda e: webbrowser.open(REPO_URL))
+        tk.Label(about, text="当前版本 v" + VERSION, bg=BG, fg=self.WIN_MUTED, font=("Microsoft YaHei UI", 8)).pack(anchor="w", pady=(4, 0))
+
+        # ---------- 右侧内容 ----------
+        main = tk.Frame(shell, bg=BG)
+        main.pack(side="left", fill="both", expand=True, padx=(16, 16), pady=(10, 10))
+        pages_box = tk.Frame(main, bg=BG)
+        pages_box.pack(fill="both", expand=True)
+        pages_box.grid_rowconfigure(0, weight=1)
+        pages_box.grid_columnconfigure(0, weight=1)
+
+        for i, (tab_name, specs) in enumerate(FIELD_TABS):
+            page = tk.Frame(pages_box, bg=BG)
+            page.grid(row=0, column=0, sticky="nsew")
+            tk.Label(page, text=tab_name, bg=BG, fg=self.WIN_TEXT, font=("Microsoft YaHei UI", 15, "bold")).pack(anchor="w", pady=(0, 8))
+            holder = tk.Frame(page, bg=self.WIN_CARD, highlightbackground=self.WIN_BORDER, highlightthickness=1)
+            holder.pack(fill="both", expand=True)
+            canvas = tk.Canvas(holder, bg=self.WIN_CARD, highlightthickness=0, bd=0)
+            vsb = ttk.Scrollbar(holder, orient="vertical", command=canvas.yview)
             canvas.configure(yscrollcommand=vsb.set)
             vsb.pack(side="right", fill="y")
             canvas.pack(side="left", fill="both", expand=True)
-            card = ttk.Frame(canvas, style="Card.TFrame", padding=(22, 16, 22, 18))
+            card = ttk.Frame(canvas, style="Card.TFrame", padding=(22, 12, 22, 16))
             win_id = canvas.create_window((0, 0), window=card, anchor="nw")
             card.columnconfigure(1, weight=1)
-
-            def _on_card(event, c=canvas, w=win_id):
-                c.configure(scrollregion=c.bbox("all"))
-                try:
-                    c.itemconfigure(w, width=c.winfo_width())
-                except Exception:
-                    pass
-            card.bind("<Configure>", _on_card)
-            canvas.bind("<Configure>", _on_card)
+            card.bind("<Configure>", lambda e, c=canvas: c.configure(scrollregion=c.bbox("all")))
+            canvas.bind("<Configure>", lambda e, c=canvas, w=win_id: c.itemconfigure(w, width=e.width))
             canvas.bind("<Enter>", lambda e, c=canvas: c.bind_all("<MouseWheel>", lambda ev, cc=c: cc.yview_scroll(int(-ev.delta / 120), "units")))
             canvas.bind("<Leave>", lambda e, c=canvas: c.unbind_all("<MouseWheel>"))
             for row, (key, label, kind, hint) in enumerate(specs):
                 self._build_row(card, row, key, label, kind, hint)
-            card.columnconfigure(0, minsize=150)
+            if any(spec[0] == "style_preset" for spec in specs):
+                self._build_style_helpers(card, len(specs))
+            card.columnconfigure(0, minsize=140)
+            self.pages.append(page)
 
-        # 底部：主操作按钮
-        bar = ttk.Frame(self.win, style="Bar.TFrame")
-        bar.pack(fill="x", padx=18, pady=(12, 4))
+        # 底部：状态行 + 操作按钮
+        self.status = tk.Label(main, text="配置保存在：" + app.config_file, bg=BG, fg=self.WIN_MUTED,
+                               font=("Microsoft YaHei UI", 8), anchor="w")
+        self.status.pack(fill="x", pady=(6, 2))
+        bar = tk.Frame(main, bg=BG)
+        bar.pack(fill="x", pady=(2, 0))
         ttk.Button(bar, text="测试连接 / 拉模型", command=self.test_connection).pack(side="left")
         ttk.Button(bar, text="打开配置目录", command=self.open_config_dir).pack(side="left", padx=(8, 0))
         ttk.Button(bar, text="保存", style="Accent.TButton", command=self.save).pack(side="right")
         ttk.Button(bar, text="取消", command=self.close).pack(side="right", padx=(0, 8))
 
-        # 底部：关于信息
-        footer = ttk.Frame(self.win, style="Bar.TFrame")
-        footer.pack(fill="x", padx=20, pady=(2, 10))
-        link = ttk.Label(footer, text="项目主页 / 更新日志：" + REPO_URL, style="Link.TLabel", cursor="hand2")
-        link.pack(anchor="w")
-        link.bind("<Button-1>", lambda e: webbrowser.open(REPO_URL))
-        ttk.Label(footer, text="当前版本 v" + VERSION + "　点上面的地址用浏览器打开（不会自动安装更新）", style="Muted.TLabel").pack(anchor="w", pady=(1, 0))
-        self.status = ttk.Label(footer, text="配置保存在：" + app.config_file, style="Muted.TLabel")
-        self.status.pack(anchor="w", pady=(1, 0))
+        self._select_page(0)
+
+    def _select_page(self, index):
+        """左侧导航切换页面（仿 Win11 设置：选中项浅底 + 左侧强调条）。"""
+        if not self.pages:
+            return
+        index = max(0, min(int(index), len(self.pages) - 1))
+        for i, item in enumerate(self.nav_items):
+            if i == index:
+                item["row"].configure(bg="#E9F1ED")
+                item["bar"].configure(bg=MW_PALETTE["accent"])
+                item["btn"].configure(bg="#E9F1ED", fg=MW_PALETTE["accent"], font=("Microsoft YaHei UI", 10, "bold"))
+            else:
+                item["row"].configure(bg=self.WIN_BG)
+                item["bar"].configure(bg=self.WIN_BG)
+                item["btn"].configure(bg=self.WIN_BG, fg=self.WIN_TEXT, font=("Microsoft YaHei UI", 10))
+        self.pages[index].tkraise()
 
     def _build_row(self, parent, row, key, label, kind, hint):
         anchor = ttk.Label(parent, text=label, style="Card.TLabel")
@@ -2318,18 +2559,22 @@ class SettingsDialog:
         if kind == "bool":
             var = tk.BooleanVar(value=bool(value))
             widget = ttk.Checkbutton(parent, variable=var)
-        elif kind in ("enum", "style", "model"):
-            if kind == "style":
-                options = list(self.styles)
-            elif kind == "model":
-                options = [str(value)] if value else []
-            else:
-                options = self.enums.get(key) or [str(value)]
+        elif kind == "enum":
+            raw_values = self.enums.get(key) or [str(value)]
+            labels_map = ENUM_LABELS.get(key, {})
+            options = [labels_map.get(v, v) for v in raw_values]
+            cur = "" if value is None else str(value)
+            var = tk.StringVar(value=labels_map.get(cur, cur))
+            widget = ttk.Combobox(parent, textvariable=var, values=options, state="readonly")
+        elif kind == "style":
+            options = [style_label_zh(x) for x in self.styles]
+            cur = str(value if value is not None else "default")
+            var = tk.StringVar(value=style_label_zh(cur))
+            widget = ttk.Combobox(parent, textvariable=var, values=options, state="readonly")
+        elif kind == "model":
+            options = [str(value)] if value else []
             var = tk.StringVar(value=str(value if value is not None else ""))
-            widget = ttk.Combobox(parent, textvariable=var, values=options,
-                                  state="readonly" if kind != "model" else "normal")
-            if kind == "model":
-                widget.configure(compact=True) if False else None
+            widget = ttk.Combobox(parent, textvariable=var, values=options, state="normal")
         elif kind == "secret":
             var = tk.StringVar(value=str(value or ""))
             widget = ttk.Entry(parent, textvariable=var, show="*")
@@ -2367,6 +2612,14 @@ class SettingsDialog:
             ttk.Button(holder, text="选择…", width=7,
                        command=lambda k=key: self.pick_dir(k)).pack(side="left", padx=(6, 0))
             widget = holder
+        elif kind == "file":
+            var = tk.StringVar(value=str(value or ""))
+            holder = ttk.Frame(parent, style="Card.TFrame")
+            widget = ttk.Entry(holder, textvariable=var)
+            widget.pack(side="left", fill="x", expand=True)
+            ttk.Button(holder, text="选择…", width=7,
+                       command=lambda k=key: self.pick_file(k)).pack(side="left", padx=(6, 0))
+            widget = holder
         else:
             var = tk.StringVar(value="" if value is None else str(value))
             widget = ttk.Entry(parent, textvariable=var)
@@ -2376,6 +2629,61 @@ class SettingsDialog:
         if hint:
             ttk.Label(parent, text=hint, style="Hint.TLabel").grid(
                 row=row * 2 + 1, column=1, sticky="w", pady=(2, 4))
+
+    def pick_file(self, key):
+        var = self.vars.get(key)
+        if var is None:
+            return
+        chosen = filedialog.askopenfilename(
+            title="选一个文件当上文",
+            filetypes=[("文本 / Word", "*.txt *.md *.docx"), ("所有文件", "*.*")])
+        if chosen:
+            var.set(chosen)
+
+    def _build_style_helpers(self, card, row):
+        """「采样」页底部：用我的文章自动选风格 / 恢复默认风格。"""
+        holder = ttk.Frame(card, style="Card.TFrame")
+        holder.grid(row=row * 2 + 1, column=0, columnspan=2, sticky="w", pady=(14, 4))
+        ttk.Button(holder, text="用我的文章自动选风格…", command=self.auto_pick_style).pack(side="left")
+        ttk.Button(holder, text="恢复默认风格", command=self.reset_style).pack(side="left", padx=(8, 0))
+
+    def auto_pick_style(self):
+        chosen = filedialog.askopenfilename(
+            title="选一篇你自己写的小说 / 片段（txt / md / docx）",
+            filetypes=[("文本 / Word", "*.txt *.md *.docx"), ("所有文件", "*.*")])
+        if not chosen:
+            return
+        try:
+            text = read_context_file(chosen)
+        except Exception as exc:
+            messagebox.showerror(APP_NAME, "读不了这个文件：" + str(exc))
+            return
+        pick = style_pick(text)
+        if pick is None:
+            messagebox.showinfo(APP_NAME, "这段文字太短（至少 40 个字才能判断风格）。")
+            return
+        ok = messagebox.askyesno(
+            APP_NAME,
+            "推荐文风：" + pick["style_label"] + "\n\n"
+            "细腻档：" + pick["label"] + "\n" + pick["reason"] + "\n字数：" + str(pick["length"]) + "\n\n"
+            "将把三轴设为：\n"
+            "  人称与视角 → " + PERSON_LABELS.get(pick["person_view"], pick["person_view"]) + "\n"
+            "  心理描写   → " + PSYCH_LABELS.get(pick["psych"], pick["psych"]) + "\n"
+            "  文风       → " + pick["style_label"] + "\n\n"
+            "点「是」填入上面的值（再点底部「保存」生效）。")
+        if ok:
+            self.vars["style_preset"].set(pick["style_label"])
+            self.vars["person_view"].set(PERSON_LABELS.get(pick["person_view"], pick["person_view"]))
+            self.vars["psych"].set(PSYCH_LABELS.get(pick["psych"], pick["psych"]))
+            try:
+                self.status.configure(text="已填入推荐风格「" + pick["style_label"] + "」等三项，点「保存」生效。")
+            except Exception:
+                pass
+
+    def reset_style(self):
+        """只重置文风为默认（人称 / 心理两轴保持不动，与手机端一致）。"""
+        if "style_preset" in self.vars:
+            self.vars["style_preset"].set(style_label_zh("default"))
 
     def _text_value(self, key):
         widget = self.widgets.get(key)
@@ -2490,7 +2798,12 @@ class SettingsDialog:
             elif kind in ("readonly", "int_readonly"):
                 continue
             else:
-                cfg[key] = (var.get() or "").strip() if var is not None else ""
+                val = (var.get() or "").strip() if var is not None else ""
+                if kind == "enum":
+                    val = ENUM_VALUE_BY_LABEL.get(key, {}).get(val, val)
+                elif kind == "style":
+                    val = STYLE_KEY_BY_LABEL.get(val, val)
+                cfg[key] = val
         cfg["candidate_count"] = CANDIDATE_COUNT
         cfg["sentences_min"] = 1
         if "log_redact" in cfg:
@@ -2987,11 +3300,50 @@ class MuseWriteApp:
             pass
 
     # ---- 生成 ----
+    def gather_context(self):
+        """按「从哪儿取上文」取材：选中文字（复制选区）/ 剪贴板 / 文件；自动模式按 选区→剪贴板→文件 兜底。"""
+        src = str(self.cfg.get("context_source") or "auto")
+        log = getattr(self, "log", None)
+        if src == "file":
+            try:
+                text = read_context_file(self.cfg.get("context_file"))
+                if log:
+                    log.info("capture", "source=file chars=" + str(len(text)))
+                return text, get_foreground_window()
+            except Exception as exc:
+                if log:
+                    log.warn("capture", "source=file failed: " + str(exc))
+                return "", get_foreground_window()
+        if src == "clipboard":
+            text = clipboard_get_text() or ""
+            if log:
+                log.info("capture", "source=clipboard chars=" + str(len(text)))
+            return text, get_foreground_window()
+        # auto / accessibility：先尝试取当前选区（capture_selection 会还原用户剪贴板）
+        text, hwnd = capture_selection(self.log)
+        if src == "accessibility":
+            return text, hwnd
+        if len((text or "").strip()) < 4 and src == "auto":
+            clip = clipboard_get_text() or ""
+            if len(clip.strip()) >= 4:
+                if log:
+                    log.info("capture", "source=clipboard(fallback) chars=" + str(len(clip)))
+                return clip, get_foreground_window()
+            try:
+                ftext = read_context_file(self.cfg.get("context_file"))
+                if len(ftext.strip()) >= 4:
+                    if log:
+                        log.info("capture", "source=file(fallback) chars=" + str(len(ftext)))
+                    return ftext, get_foreground_window()
+            except Exception:
+                pass
+        return text, hwnd
+
     def generate(self, custom_prompt=""):
         if self.worker is not None and self.worker.is_alive():
             self.overlay.show_note("正在续写，等这一批出来再点。")
             return
-        text, hwnd = capture_selection(self.log)
+        text, hwnd = self.gather_context()
         self.target_hwnd = hwnd or get_foreground_window()
         limit = int(self.cfg.get("context_chars", 1200) or 1200)
         context = trim_context(text, limit)
@@ -3005,7 +3357,8 @@ class MuseWriteApp:
         style = str(self.cfg.get("style_preset") or "default")
         self.log.info("gen", "req_id=%s start style=%s" % (req_id, style))
         self.overlay.show_busy()
-        ctx = {"context": context, "style": style, "custom_prompt": custom_prompt or ""}
+        ctx = {"context": context, "style": style, "custom_prompt": custom_prompt or "",
+               "author_hints": preference_hints(self.cfg)}
 
         def call_model(args):
             return chat_completion(self.cfg, args["messages"], args["temperature"],
@@ -3357,12 +3710,8 @@ def smoke_test(timeout_s=1.8):
         app.open_settings()
         report["settings_open"] = app.settings_dialog is not None
         if app.settings_dialog is not None:
-            notebook_count = 0
-            for child in app.settings_dialog.win.winfo_children():
-                if isinstance(child, ttk.Notebook):
-                    notebook_count += 1
-                    report["settings_tabs"] = len(child.tabs())
-            report["settings_notebook"] = notebook_count
+            report["settings_tabs"] = len(getattr(app.settings_dialog, "pages", []))
+            report["settings_notebook"] = 1 if report.get("settings_tabs") else 0
             app.settings_dialog.close()
 
     app.root.after(250, step)
@@ -3477,7 +3826,7 @@ def selftest(verbose=False):
     schema = load_schema()
     check("config.schema.json 可加载", schema is not None, find_resource("config.schema.json") or "未找到")
     required = set((schema or {}).get("required") or [])
-    check("配置字段数与契约一致（53）", len(DEFAULT_CONFIG) == 53, "实际 " + str(len(DEFAULT_CONFIG)))
+    check("配置字段数与契约一致（57）", len(DEFAULT_CONFIG) == 57, "实际 " + str(len(DEFAULT_CONFIG)))
     check("默认字段集合与 schema required 一致", set(DEFAULT_CONFIG) == required,
           "多出 " + str(sorted(set(DEFAULT_CONFIG) - required)) + " 缺少 " + str(sorted(required - set(DEFAULT_CONFIG))))
     props = (schema or {}).get("properties") or {}

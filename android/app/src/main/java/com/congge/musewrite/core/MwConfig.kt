@@ -66,6 +66,7 @@ class MwConfig(val values: MutableMap<String, Any> = LinkedHashMap()) {
             "hotkey_hide" to "Ctrl+Alt+X",
             "person_view" to "auto",
             "context_source" to "auto",
+            "context_file" to "",
             "psych" to "auto",
             "system_extra" to "",
             "min_chars" to 8,
