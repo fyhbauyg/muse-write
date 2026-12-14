@@ -52,6 +52,7 @@ import traceback
 import unicodedata
 import urllib.parse
 import urllib.request
+import subprocess
 import webbrowser
 import uuid
 from datetime import datetime
@@ -59,7 +60,7 @@ from datetime import datetime
 REPO_URL = "https://github.com/fyhbauyg/muse-write"
 APP_NAME = "灵感续"
 APP_ID = "MuseWrite"
-VERSION = "1.0.40"
+VERSION = "1.0.41"
 CONTRACT_VERSION = 1
 CANDIDATE_COUNT = 3
 USER_AGENT = "MuseWrite/1.0 (pc)"
@@ -2797,10 +2798,25 @@ class MuseWriteApp:
             tag = str(data.get("tag_name", "")).strip().lstrip("vV")
             page = str(data.get("html_url", ""))
             notes = str(data.get("body") or "")[:400]
+            asset_url = ""
+            try:
+                cands = []
+                for a in (data.get("assets") or []):
+                    name = str(a.get("name") or "")
+                    url = str(a.get("browser_download_url") or "")
+                    if not url:
+                        continue
+                    if name.lower().endswith("-pc.exe"):
+                        cands.insert(0, url)
+                    elif name.lower().endswith("-setup.exe"):
+                        cands.append(url)
+                asset_url = cands[0] if cands else ""
+            except Exception:
+                asset_url = ""
             if not tag:
                 return
             if self._newer(tag, VERSION):
-                self.root.after(0, lambda: self._show_update(tag, page, notes))
+                self.root.after(0, lambda: self._show_update(tag, page, notes, asset_url))
         except Exception:
             pass
 
@@ -2815,36 +2831,107 @@ class MuseWriteApp:
                 return x > y
         return False
 
-    def _show_update(self, tag, page, notes):
-        """只提示 + 打开下载页，绝不自动下载或安装。"""
+    def _show_update(self, tag, page, notes, asset_url=""):
+        """有新版：点「立即更新」自动下载并替换自身；「打开下载页」只是手动兜底。"""
         try:
             win = tk.Toplevel(self.root)
             win.title("有新版本 v" + tag)
             win.configure(bg="#f3f4f6")
-            win.geometry("460x300")
+            win.geometry("470x320")
             win.attributes("-topmost", True)
-            head = ttk.Label(win, text="有新版本 v" + tag, font=("Microsoft YaHei UI", 12, "bold"))
-            head.pack(anchor="w", padx=14, pady=(14, 6))
-            body = ttk.Label(win, text="当前版本 v" + VERSION + "　→　最新 v" + tag,
-                             foreground="#374151")
-            body.pack(anchor="w", padx=14)
-            txt = tk.Text(win, height=6, wrap="word", relief="flat")
+            ttk.Label(win, text="有新版本 v" + tag, font=("Microsoft YaHei UI", 12, "bold")).pack(
+                anchor="w", padx=14, pady=(14, 4))
+            ttk.Label(win, text="当前版本 v" + VERSION + "　→　最新 v" + tag,
+                      foreground="#374151").pack(anchor="w", padx=14)
+            txt = tk.Text(win, height=7, wrap="word", relief="flat")
             txt.pack(fill="both", expand=True, padx=14, pady=8)
             txt.insert("1.0", (notes or "").strip() or "（这次没有写更新说明）")
             txt.configure(state="disabled")
-            tip = ttk.Label(win, text="点「打开下载页」会用浏览器打开 GitHub 发布页；不会自动下载或安装。",
-                            foreground="#6b7280", wraplength=420, justify="left")
+            tip = ttk.Label(win, text="点「立即更新」会自动下载新版本并替换当前程序，完成后自动重启；不想现在更新就点「以后再说」。",
+                            foreground="#6b7280", wraplength=430, justify="left")
             tip.pack(anchor="w", padx=14)
             row = ttk.Frame(win)
             row.pack(fill="x", padx=14, pady=12)
-            def open_page():
-                if page:
-                    webbrowser.open(page)
+            def do_update():
                 win.destroy()
-            ttk.Button(row, text="打开下载页", command=open_page).pack(side="right")
+                self._start_self_update(asset_url, page, tag)
+            ttk.Button(row, text="立即更新", command=do_update).pack(side="right")
             ttk.Button(row, text="以后再说", command=win.destroy).pack(side="right", padx=(0, 8))
+            ttk.Button(row, text="打开下载页",
+                       command=lambda: (webbrowser.open(page) if page else None, win.destroy())
+                       ).pack(side="left")
         except Exception:
             pass
+
+    # ---- 自动更新：下载 → 替换自身 → 重启 ----
+    def _start_self_update(self, asset_url, page, tag):
+        if not asset_url:
+            if page:
+                webbrowser.open(page)
+            return
+        win = tk.Toplevel(self.root)
+        win.title("正在更新到 v" + tag)
+        win.configure(bg="#f3f4f6")
+        win.geometry("420x150")
+        win.attributes("-topmost", True)
+        ttk.Label(win, text="正在下载 v" + tag + " …", font=("Microsoft YaHei UI", 10)).pack(
+            anchor="w", padx=14, pady=(16, 6))
+        bar = ttk.Progressbar(win, maximum=100, length=380)
+        bar.pack(padx=14, pady=4)
+        note = ttk.Label(win, text="下载完成后会自动替换并重启，配置不会丢。", foreground="#6b7280")
+        note.pack(anchor="w", padx=14, pady=(6, 0))
+
+        def worker():
+            try:
+                target = os.path.join(tempfile.gettempdir(), "MuseWrite-update-" + str(tag) + ".exe")
+                req = urllib.request.Request(asset_url, headers={"User-Agent": "MuseWrite"})
+                with urllib.request.urlopen(req, timeout=30) as r, open(target, "wb") as f:
+                    total = int(r.headers.get("Content-Length") or 0)
+                    done = 0
+                    while True:
+                        chunk = r.read(64 * 1024)
+                        if not chunk:
+                            break
+                        f.write(chunk)
+                        done += len(chunk)
+                        if total:
+                            pct = min(100, int(done * 100 / total))
+                            self.root.after(0, lambda p=pct: bar.configure(value=p))
+                if os.path.getsize(target) < 1_000_000:
+                    raise RuntimeError("下载的文件太小")
+                self.log.info("update", "downloaded " + str(os.path.getsize(target)) + " bytes -> " + target)
+                self.root.after(0, lambda: self._apply_update(target))
+            except Exception as exc:
+                self.log.error("update", "下载失败 " + str(exc))
+                self.root.after(0, lambda: note.configure(text="下载失败：" + str(exc), foreground="#b91c1c"))
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _apply_update(self, new_path):
+        try:
+            cur = os.path.abspath(sys.executable if getattr(sys, "frozen", False) else sys.argv[0])
+            backup = cur + ".old"
+            try:
+                if os.path.exists(backup):
+                    os.remove(backup)
+            except Exception:
+                pass
+            os.rename(cur, backup)          # 运行中的 exe 允许改名
+            try:
+                shutil.copyfile(new_path, cur)
+            except Exception:
+                if not os.path.exists(cur) and os.path.exists(backup):
+                    os.rename(backup, cur)
+                raise
+            self.log.info("update", "replaced " + cur + " (backup " + backup + ")")
+            subprocess.Popen([cur], close_fds=True)
+            self.quit()
+        except Exception as exc:
+            self.log.error("update", "替换失败 " + str(exc))
+            try:
+                messagebox.showerror("更新失败", "替换程序失败：%s\n\n可以手动下载：%s" % (exc, REPO_URL + "/releases/latest"))
+            except Exception:
+                pass
 
     # ---- 生命周期 ----
     def quit(self):

@@ -528,11 +528,45 @@ class SettingsActivity : Activity() {
             AlertDialog.Builder(this@SettingsActivity)
                 .setTitle("有新版本 v" + info.version)
                 .setMessage(info.notes)
-                .setPositiveButton("打开下载页") { _, _ ->
+                .setPositiveButton("立即更新") { _, _ -> autoUpdate(info) }
+                .setNeutralButton("打开下载页") { _, _ ->
                     runCatching { startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(info.pageUrl))) }
                 }
-                .setNegativeButton("关闭", null)
+                .setNegativeButton("以后再说", null)
                 .show()
+        }
+    }
+
+
+    /** 点「立即更新」：后台下载 APK → 拉起系统安装器。 */
+    private fun autoUpdate(info: com.congge.musewrite.core.UpdateChecker.Info) {
+        if (info.apkUrl.isBlank()) {
+            toast("这次发布没有 APK 附件，改用浏览器打开下载页")
+            runCatching { startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(info.pageUrl))) }
+            return
+        }
+        val bar = android.app.ProgressDialog(this).apply {
+            setMessage("正在下载 v" + info.version + "…")
+            setProgressStyle(android.app.ProgressDialog.STYLE_HORIZONTAL)
+            max = 100
+            setCancelable(false)
+            show()
+        }
+        scope.launch {
+            val apk = withContext(Dispatchers.IO) {
+                com.congge.musewrite.core.Updater.download(this@SettingsActivity, info.apkUrl, info.version) { pct ->
+                    runOnUiThread { runCatching { bar.progress = pct } }
+                }
+            }
+            runCatching { bar.dismiss() }
+            if (apk == null) {
+                toast("下载失败，可以点「打开下载页」手动下载")
+                return@launch
+            }
+            toast("下载完成，正在打开安装界面…")
+            if (!com.congge.musewrite.core.Updater.install(this@SettingsActivity, apk)) {
+                toast("系统没有可用的安装器，请允许「安装未知应用」后重试")
+            }
         }
     }
 

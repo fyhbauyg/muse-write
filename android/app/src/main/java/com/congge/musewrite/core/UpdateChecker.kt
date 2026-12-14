@@ -15,7 +15,7 @@ object UpdateChecker {
     private const val PREF_LAST = "update_last_check"
     private const val PREF_SNOOZE = "update_snooze_until"
 
-    data class Info(val version: String, val pageUrl: String, val notes: String)
+    data class Info(val version: String, val pageUrl: String, val notes: String, val apkUrl: String = "")
 
     fun currentVersion(ctx: Context): String = runCatching {
         ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName ?: ""
@@ -40,9 +40,21 @@ object UpdateChecker {
         if (tag.isBlank()) return null
         val page = json.optString("html_url")
         val notes = json.optString("body").take(600)
+        val apkUrl = runCatching {
+            val assets = json.optJSONArray("assets")
+            var found = ""
+            if (assets != null) {
+                for (i in 0 until assets.length()) {
+                    val a = assets.optJSONObject(i) ?: continue
+                    val name = a.optString("name")
+                    if (name.endsWith(".apk", true)) { found = a.optString("browser_download_url"); break }
+                }
+            }
+            found
+        }.getOrDefault("")
         MwConfigStore.prefs(ctx).edit().putLong(PREF_LAST, System.currentTimeMillis()).apply()
         log.i("update", "当前 " + cur + " / 最新 " + tag)
-        return if (newer(tag, cur)) Info(tag, page, notes) else null
+        return if (newer(tag, cur)) Info(tag, page, notes, apkUrl) else null
     }
 
     fun snooze(ctx: Context, days: Int) {
