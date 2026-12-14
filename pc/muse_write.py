@@ -60,7 +60,7 @@ from datetime import datetime
 REPO_URL = "https://github.com/fyhbauyg/muse-write"
 APP_NAME = "灵感续"
 APP_ID = "MuseWrite"
-VERSION = "1.0.48"
+VERSION = "1.0.49"
 CONTRACT_VERSION = 1
 CANDIDATE_COUNT = 3
 USER_AGENT = "MuseWrite/1.0 (pc)"
@@ -2635,8 +2635,33 @@ class TrayIcon:
             return None
 
     def _run(self):
+        try:
+            self._run_inner()
+        except Exception:
+            import traceback as _tb
+            try:
+                self.app.log.error("tray", "thread crashed: " + _tb.format_exc().replace("\n", " | "))
+            except Exception:
+                pass
+
+    def _run_inner(self):
         user32 = ctypes.windll.user32
         kernel32 = ctypes.windll.kernel32
+        # 关键：64 位下句柄必须按指针宽度声明，否则打包后的 exe 模块基址 > 2^31 会 OverflowError 导致托盘线程直接死掉
+        kernel32.GetModuleHandleW.restype = ctypes.c_void_p
+        kernel32.GetModuleHandleW.argtypes = [wintypes.LPCWSTR]
+        user32.CreateWindowExW.restype = ctypes.c_void_p
+        user32.CreateWindowExW.argtypes = [wintypes.DWORD, wintypes.LPCWSTR, wintypes.LPCWSTR, wintypes.DWORD,
+                                            ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int,
+                                            wintypes.HWND, wintypes.HMENU, wintypes.HINSTANCE, wintypes.LPVOID]
+        user32.RegisterClassW.restype = wintypes.ATOM
+        user32.RegisterClassW.argtypes = [ctypes.c_void_p]
+        user32.DefWindowProcW.restype = ctypes.c_ssize_t
+        user32.DefWindowProcW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+        user32.DestroyWindow.argtypes = [wintypes.HWND]
+        user32.PostQuitMessage.argtypes = [ctypes.c_int]
+        user32.DispatchMessageW.argtypes = [ctypes.c_void_p]
+        user32.GetMessageW.argtypes = [ctypes.c_void_p, wintypes.HWND, wintypes.UINT, wintypes.UINT]
         WNDPROC = ctypes.WINFUNCTYPE(ctypes.c_ssize_t, wintypes.HWND, wintypes.UINT,
                                      wintypes.WPARAM, wintypes.LPARAM)
 
@@ -2674,6 +2699,10 @@ class TrayIcon:
         self.hwnd = user32.CreateWindowExW(0, wc.lpszClassName, "MuseWriteTray",
                                            0, 0, 0, 0, 0, None, None, wc.hInstance, None)
         if not self.hwnd:
+            try:
+                self.app.log.warn("app", "tray CreateWindowExW failed err=" + str(ctypes.get_last_error()))
+            except Exception:
+                pass
             return
         nid = self._nid()
         ok_add = ctypes.windll.shell32.Shell_NotifyIconW(0, ctypes.byref(nid))
