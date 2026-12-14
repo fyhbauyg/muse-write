@@ -58,7 +58,7 @@ from datetime import datetime
 
 APP_NAME = "灵感续"
 APP_ID = "MuseWrite"
-VERSION = "1.0.38"
+VERSION = "1.0.39"
 CONTRACT_VERSION = 1
 CANDIDATE_COUNT = 3
 USER_AGENT = "MuseWrite/1.0 (pc)"
@@ -1960,6 +1960,24 @@ class Overlay:
         except Exception:
             pass
 
+    def show_startup_hint(self, seconds=20):
+        """启动后先把面板亮一下，让人知道程序已经在跑；几秒后自动收起。"""
+        self.kind = "idle"
+        self.result = None
+        self.candidates = []
+        self._reset_cards()
+        self.cards[0]["text"].configure(text="灵感续已就绪（v" + VERSION + "）")
+        self.cards[1]["text"].configure(text="Ctrl+Alt+Space　生成三条候选")
+        self.cards[2]["text"].configure(text="Ctrl+Alt+S　打开设置")
+        self.meta_label.configure(text="后台待命中", fg=self.MUTED)
+        self.status_label.configure(text="选中后点卡片写入，右键只复制。")
+        self.hint_label.configure(text=str(seconds) + " 秒后自动收起 · Ctrl+Alt+X 立即收起")
+        self.show(min_height=200)
+        try:
+            self.win.after(int(seconds * 1000), self.hide)
+        except Exception:
+            pass
+
     def hide(self):
         self.kind = "idle"
         try:
@@ -2657,6 +2675,12 @@ class MuseWriteApp:
 
     def run(self):
         self.check_update_async()
+        # 程序是热键驱动的悬浮面板，默认没有主窗口；不亮一下会被当成"没启动"
+        try:
+            if self.cfg.get("overlay_on_start", True):
+                self.root.after(250, lambda: self.overlay.show_startup_hint())
+        except Exception:
+            pass
         self.root.mainloop()
 
 
@@ -2773,7 +2797,16 @@ def main(argv=None):
         return 2
     handle = acquire_single_instance()
     if handle is None:
-        print("灵感续已经在运行了（同一个用户只允许一个实例）。")
+        msg = ("\u7075\u611f\u7eed\u5df2\u7ecf\u5728\u8fd0\u884c\u4e86\uff08\u540c\u4e00\u4e2a\u7528\u6237\u53ea\u5141\u8bb8\u4e00\u4e2a\u5b9e\u4f8b\uff09\u3002\n\n"
+               "\u5b83\u6ca1\u6709\u4e3b\u7a97\u53e3\uff0c\u662f\u70ed\u952e\u9a71\u52a8\u7684\u60ac\u6d6e\u9762\u677f\uff1a\n"
+               "\u3000Ctrl+Alt+Space\u3000\u751f\u6210\u4e09\u6761\u5019\u9009\n"
+               "\u3000Ctrl+Alt+S\u3000\u3000\u6253\u5f00\u8bbe\u7f6e\n"
+               "\u3000Ctrl+Alt+X\u3000\u3000\u6536\u8d77\u9762\u677f")
+        print(msg)
+        try:
+            ctypes.windll.user32.MessageBoxW(None, msg, "\u7075\u611f\u7eed", 0x40)
+        except Exception:
+            pass
         return 3
     cfg, path = load_config(args.config)
     app = MuseWriteApp(cfg, path)
