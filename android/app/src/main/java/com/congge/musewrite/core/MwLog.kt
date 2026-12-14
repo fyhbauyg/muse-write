@@ -38,11 +38,13 @@ class MwLog(private val ctx: Context, @Volatile var cfg: MwConfig) {
                 val cfg = MwConfigStore.load(app)
                 val custom = cfg.str("log_dir")
                 val dir = if (custom.isNotBlank()) File(custom) else File(app.getExternalFilesDir(null) ?: app.filesDir, "logs")
-                if (last != null && last != version && dir.isDirectory) {
+                if (last != version && dir.isDirectory) {
+                    // 包括 last==null（首次带版本标记启动）：只要已有当天活动日志，就一定是升级前旧包写的，先归档
                     val day = SimpleDateFormat("yyyyMMdd", Locale.CHINA).format(Date())
                     val f = File(dir, "musewrite-" + day + ".log")
                     if (f.exists()) {
-                        val archived = File(dir, "archive-v" + last.replace(Regex("[^0-9A-Za-z._()-]"), "_") + "-" + f.name.removePrefix("musewrite-"))
+                        val tag = (last ?: "prev").replace(Regex("[^0-9A-Za-z._()-]"), "_")
+                        val archived = File(dir, "archive-v" + tag + "-" + f.name.removePrefix("musewrite-"))
                         if (archived.exists()) archived.delete()
                         f.renameTo(archived)
                     }

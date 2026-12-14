@@ -96,7 +96,9 @@ class ShizukuBridge(private val ctx: Context) : PrivilegedBridge {
         if (!permissionGranted()) return BridgeStatus(Channel.NONE, -1, "Shizuku 未授权")
         val ok = bindAndWait()
         return if (ok) {
-            BridgeStatus(Channel.SHIZUKU, uid(), "Sui(Shizuku) 就绪")
+            val u = uid()
+            val who = when (u) { 0 -> "root"; 2000 -> "Shell"; else -> "UID $u" }
+            BridgeStatus(Channel.SHIZUKU, u, "UID $u（$who）· binder 已连接")
         } else {
             BridgeStatus(Channel.NONE, -1, "Shizuku 绑定超时")
         }
