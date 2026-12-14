@@ -1,0 +1,6 @@
+iexpress/
+*.msi
+*.wixpdb
+*.log
+inst.log
+log2.txt
