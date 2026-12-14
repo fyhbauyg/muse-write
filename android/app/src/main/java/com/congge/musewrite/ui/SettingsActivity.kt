@@ -116,6 +116,13 @@ class SettingsActivity : Activity() {
             runCatching { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
         })
         root.addView(statusActions)
+        // 跳转获取权限：打开 Sui / Shizuku 管理器让用户给本应用授权；没有安装管理器则落到应用详情
+        val grantRow = LinearLayout(this)
+        grantRow.orientation = LinearLayout.HORIZONTAL
+        grantRow.addView(UiKit.button(this, "打开 Sui / Shizuku 授权", true) { openSuiOrShizuku() })
+        grantRow.addView(UiKit.spacer(this, 8f))
+        grantRow.addView(UiKit.button(this, "系统实时活动设置", false) { openLivePromotionSettings() })
+        root.addView(grantRow)
 
         // 连接
         root.addView(section("连接"))
@@ -809,6 +816,10 @@ class SettingsActivity : Activity() {
     private fun probeBridge() {
         scope.launch {
             val bm = BridgeManager.get(this@SettingsActivity)
+            val running = bm.shizukuServiceRunning()
+            val grantedNow = bm.shizukuGranted()
+            val canAsk = bm.shizukuCanRequest()
+            com.congge.musewrite.core.MwLog.tryLog("priv", "probe: ping=" + running + " granted=" + grantedNow + " canRequest=" + canAsk)
             // 修复：以前探测只查状态，从没主动申请 Shizuku/Sui 授权。服务在跑、未授权且可申请时先弹系统授权框。
             if (bm.shizukuServiceRunning() && !bm.shizukuGranted()) {
                 if (bm.shizukuCanRequest()) {
@@ -841,6 +852,30 @@ class SettingsActivity : Activity() {
             com.congge.musewrite.core.MwLog.tryLog("priv", "probe: Shizuku permission result granted=" + granted)
             toast(if (granted) "Sui/Shizuku 已授权，正在重新探测…" else "Sui/Shizuku 授权被拒绝")
             probeBridge()
+        }
+    }
+
+    private fun openSuiOrShizuku() {
+        // Sui 管理器 / 官方 Shizuku 的常见包名；找到哪个就打开哪个
+        val pkgs = listOf("com.welladay.sui", "com.welladay.sui.debug", "moe.shizuku.privileged.api", "moe.shizuku.manager")
+        for (pkg in pkgs) {
+            val intent = packageManager.getLaunchIntentForPackage(pkg)
+            if (intent != null) {
+                runCatching { startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                    .onSuccess { toast("已打开 " + pkg + "，请在授权管理里允许「灵感续」"); return }
+            }
+        }
+        // 没装可见管理器（例如 Sui 只以系统内嵌页面存在）：先试着打开 Sui 的授权页，再退回系统应用详情
+        val appDetail = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.parse("package:" + packageName)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        runCatching { startActivity(appDetail) }
+        toast("没找到可启动的 Sui/Shizuku 管理器，已打开本应用详情；请到 Sui 应用或 Magisk/KernelSU 模块页面授权")
+    }
+
+    private fun openLivePromotionSettings() {
+        val i = Intent("android.settings.APP_NOTIFICATION_PROMOTION_SETTINGS").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        i.putExtra("android.provider.extra.APP_PACKAGE", packageName)
+        runCatching { startActivity(i) }.onFailure {
+            runCatching { startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK).putExtra(Settings.EXTRA_APP_PACKAGE, packageName)) }
         }
     }
 
