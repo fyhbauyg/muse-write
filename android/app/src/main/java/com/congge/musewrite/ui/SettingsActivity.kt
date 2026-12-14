@@ -411,8 +411,16 @@ class SettingsActivity : Activity() {
             if (normalized.first != rawH || normalized.second != rawP) {
                 updatingApi = true
                 try {
-                    if (normalized.first != rawH) hostInput.setText(normalized.first)
-                    if (normalized.second != rawP) pathInput.setText(normalized.second)
+                    if (normalized.first != rawH) {
+                        val sel = hostInput.selectionStart.coerceAtLeast(0)
+                        hostInput.setText(normalized.first)
+                        hostInput.setSelection(sel.coerceIn(0, normalized.first.length))
+                    }
+                    if (normalized.second != rawP) {
+                        val sel = pathInput.selectionStart.coerceAtLeast(0)
+                        pathInput.setText(normalized.second)
+                        pathInput.setSelection(sel.coerceIn(0, normalized.second.length))
+                    }
                 } finally { updatingApi = false }
             }
             val full = com.congge.musewrite.core.ApiUrl.compose(normalized.first, normalized.second)

@@ -25,13 +25,18 @@ object ApiUrl {
 
     /** 统一归一化：主机里若粘进完整接口，自动拆成主机 + 路径；主机非空、路径为空时补 /chat/completions。 */
     fun normalize(host: String?, path: String?): Pair<String, String> {
-        var h = (host ?: "").trim()
-        var p = (path ?: "").trim()
-        if (h.contains("/chat/completions")) {
-            val sp = split(h); h = sp.first; p = sp.second
+        // 注意：输入过程中绝不改写主机的尾部（如 "http:/" 的 /），否则 setText 会把光标弹回句首。
+        var h = host ?: ""
+        var p = path ?: ""
+        val ht = h.trim()
+        if (ht.contains("/chat/completions")) {
+            val sp = split(ht); h = sp.first; p = sp.second
+        } else {
+            // 只有主机已成形（scheme://host）且路径为空时才自动补全；输入 "http:"/"http:/" 中途不动
+            val validHost = Regex("^https?://[^/\\s]+").containsMatchIn(ht)
+            if (validHost && p.isBlank()) p = DEFAULT_PATH
+            else if (p.isNotEmpty() && !p.startsWith("/")) p = "/$p"
         }
-        if (h.isNotEmpty() && p.isEmpty()) p = DEFAULT_PATH
-        if (p.isNotEmpty() && !p.startsWith("/")) p = "/$p"
-        return h.trimEnd('/') to p
+        return h to p
     }
 }
