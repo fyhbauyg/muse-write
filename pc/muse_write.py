@@ -60,7 +60,7 @@ from datetime import datetime
 REPO_URL = "https://github.com/fyhbauyg/muse-write"
 APP_NAME = "灵感续"
 APP_ID = "MuseWrite"
-VERSION = "1.0.49"
+VERSION = "1.0.50"
 CONTRACT_VERSION = 1
 CANDIDATE_COUNT = 3
 USER_AGENT = "MuseWrite/1.0 (pc)"
@@ -1858,37 +1858,35 @@ class Overlay:
     def _button(self, parent, text, command):
         btn = tk.Button(parent, text=text, command=command, bd=0, relief="flat",
                         bg="#2f3540", fg=self.FG, activebackground=self.ACCENT,
-                        activeforeground="#ffffff", font=("Microsoft YaHei UI", 9),
-                        padx=10, pady=2, cursor="hand2")
+                        activeforeground="#ffffff", font=("Microsoft YaHei UI", 8),
+                        padx=10, pady=1, cursor="hand2")
         return btn
 
     def _build(self):
+        # 顶栏：只留小标题 + 状态小字（右上角 ✕ 已去掉，关闭改到左下角）
         header = tk.Frame(self.win, bg=self.BG)
-        header.pack(fill="x", padx=14, pady=(10, 4))
+        header.pack(fill="x", padx=12, pady=(6, 2))
         self.title_label = tk.Label(header, text="灵感续 · 三候选", bg=self.BG, fg=self.ACCENT,
-                                    font=("Microsoft YaHei UI", 10, "bold"))
+                                    font=("Microsoft YaHei UI", 9, "bold"))
         self.title_label.pack(side="left")
         self.meta_label = tk.Label(header, text="", bg=self.BG, fg=self.MUTED,
-                                   font=("Microsoft YaHei UI", 9))
-        self.meta_label.pack(side="left", padx=(10, 0))
-        close = tk.Label(header, text="✕", bg=self.BG, fg=self.MUTED, font=("Microsoft YaHei UI", 10), cursor="hand2")
-        close.pack(side="right")
-        close.bind("<Button-1>", lambda e: self.hide())
+                                   font=("Microsoft YaHei UI", 8))
+        self.meta_label.pack(side="left", padx=(8, 0))
 
         self.body = tk.Frame(self.win, bg=self.BG)
-        self.body.pack(fill="both", expand=True, padx=10, pady=(2, 4))
+        self.body.pack(fill="both", expand=True, padx=8, pady=(0, 2))
         self.cards = []
         for i in range(CANDIDATE_COUNT):
             card = tk.Frame(self.body, bg=self.CARD_BG, highlightthickness=1,
                             highlightbackground="#333844", cursor="hand2")
-            card.pack(fill="x", pady=4)
+            card.pack(fill="x", pady=3)
             inner = tk.Frame(card, bg=self.CARD_BG, cursor="hand2")
-            inner.pack(fill="x", padx=10, pady=8)
+            inner.pack(fill="x", padx=8, pady=5)
             badge = tk.Label(inner, text=str(i + 1), bg=self.CARD_BG, fg=self.ACCENT, width=2,
-                             anchor="n", font=("Microsoft YaHei UI", 11, "bold"), cursor="hand2")
+                             anchor="n", font=("Microsoft YaHei UI", 10, "bold"), cursor="hand2")
             badge.pack(side="left", anchor="n")
             text = tk.Label(inner, text="", bg=self.CARD_BG, fg=self.FG, justify="left",
-                            anchor="w", wraplength=self.WIDTH - 120,
+                            anchor="w", wraplength=self.WIDTH - 100,
                             font=("Microsoft YaHei UI", 10), cursor="hand2")
             text.pack(side="left", fill="x", expand=True, padx=(6, 0))
             for widget in (card, inner, badge, text):
@@ -1896,18 +1894,21 @@ class Overlay:
                 widget.bind("<Button-3>", lambda e, n=i: self.on_copy(n))
             self.cards.append({"frame": card, "inner": inner, "badge": badge, "text": text})
 
+        # 底栏：左下角「关闭」（与手机端一致），右下角只留「换一批」；中间是状态提示
         footer = tk.Frame(self.win, bg=self.BG)
-        footer.pack(fill="x", padx=10, pady=(2, 8))
+        footer.pack(fill="x", padx=8, pady=(1, 6))
+        close_btn = self._button(footer, "关闭", self.hide)
+        close_btn.pack(side="left")
+        self.regenerate_btn = self._button(footer, "换一批", self.app.regenerate)
+        self.regenerate_btn.pack(side="right")
         self.status_label = tk.Label(footer, text="", bg=self.BG, fg=self.MUTED, anchor="w",
-                                     justify="left", wraplength=self.WIDTH - 230,
-                                     font=("Microsoft YaHei UI", 9))
-        self.status_label.pack(side="left", fill="x", expand=True)
-        self._button(footer, "换一批", self.app.regenerate).pack(side="right")
-        self._button(footer, "设置", self.app.open_settings).pack(side="right", padx=(0, 6))
-        self.hint_label = tk.Label(self.win, text="", bg=self.BG, fg=self.MUTED, anchor="w",
-                                   justify="left", wraplength=self.WIDTH - 30,
-                                   font=("Microsoft YaHei UI", 8))
-        self.hint_label.pack(fill="x", padx=14, pady=(0, 8))
+                                     justify="left", wraplength=self.WIDTH - 190,
+                                     font=("Microsoft YaHei UI", 8))
+        self.status_label.pack(side="left", fill="x", expand=True, padx=(8, 6))
+        self.hint_label = tk.Label(self.win, text="", bg=self.BG, fg="#7c8492", anchor="w",
+                                   justify="left", wraplength=self.WIDTH - 24,
+                                   font=("Microsoft YaHei UI", 7))
+        self.hint_label.pack(fill="x", padx=12, pady=(0, 4))
 
         self.win.bind("<Up>", lambda e: self.move(-1))
         self.win.bind("<Down>", lambda e: self.move(1))
@@ -1951,7 +1952,7 @@ class Overlay:
             return
         self.select((self.index + delta) % CANDIDATE_COUNT)
 
-    def show(self, min_height=170):
+    def show(self, min_height=132):
         try:
             self.win.deiconify()
             self.win.update_idletasks()
@@ -1985,7 +1986,7 @@ class Overlay:
         self.meta_label.configure(text="后台待命中", fg=self.MUTED)
         self.status_label.configure(text="选中后点卡片写入，右键只复制。")
         self.hint_label.configure(text=str(seconds) + " 秒后自动收起 · Ctrl+Alt+X 立即收起")
-        self.show(min_height=200)
+        self.show(min_height=168)
         try:
             self.win.after(int(seconds * 1000), self.hide)
         except Exception:
@@ -2567,6 +2568,7 @@ class SettingsDialog:
 # ============================================================================
 class TrayIcon:
     WM_TRAY = 0x0400 + 21
+    WM_SHOW_SETTINGS = 0x8000 + 55   # 再次启动 exe 时由第二个实例发给已运行实例
     ID = 1
     MENU_GENERATE, MENU_SETTINGS, MENU_REPO, MENU_QUIT = 1001, 1002, 1003, 1004
 
@@ -2667,6 +2669,9 @@ class TrayIcon:
 
         def on_message(hwnd, msg, wparam, lparam):
             try:
+                if msg == self.WM_SHOW_SETTINGS:
+                    self.app.root.after(0, self.app.open_settings)
+                    return 0
                 if msg == self.WM_TRAY:
                     event = int(lparam) & 0xFFFF
                     if event in (0x0204, 0x0205):
@@ -3092,7 +3097,15 @@ class MuseWriteApp:
 
     # ---- 设置 ----
     def open_settings(self):
-        if self.settings_dialog is not None:
+        dlg = getattr(self, "settings_dialog", None)
+        if dlg is not None:
+            try:
+                dlg.win.deiconify()
+                dlg.win.lift()
+                dlg.win.focus_force()
+                return
+            except Exception:
+                self.settings_dialog = None
             try:
                 self.settings_dialog.win.deiconify()
                 self.settings_dialog.win.lift()
@@ -3403,6 +3416,18 @@ def main(argv=None):
         return 2
     handle = acquire_single_instance()
     if handle is None:
+        # 已有实例：把「打开设置」消息发给它的托盘窗口（相当于用户再次点快捷方式）
+        try:
+            u = ctypes.windll.user32
+            u.FindWindowW.restype = ctypes.c_void_p
+            u.FindWindowW.argtypes = [wintypes.LPCWSTR, wintypes.LPCWSTR]
+            u.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+            hwnd = u.FindWindowW("MuseWriteTrayWnd", "MuseWriteTray")
+            if hwnd:
+                u.PostMessageW(hwnd, 0x8000 + 55, 0, 0)
+                return 0
+        except Exception:
+            pass
         msg = ("\u7075\u611f\u7eed\u5df2\u7ecf\u5728\u8fd0\u884c\u4e86\uff08\u540c\u4e00\u4e2a\u7528\u6237\u53ea\u5141\u8bb8\u4e00\u4e2a\u5b9e\u4f8b\uff09\u3002\n\n"
                "\u5b83\u6ca1\u6709\u4e3b\u7a97\u53e3\uff0c\u662f\u70ed\u952e\u9a71\u52a8\u7684\u60ac\u6d6e\u9762\u677f\uff1a\n"
                "\u3000Ctrl+Alt+Space\u3000\u751f\u6210\u4e09\u6761\u5019\u9009\n"
