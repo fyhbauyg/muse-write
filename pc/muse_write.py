@@ -60,7 +60,7 @@ from datetime import datetime
 REPO_URL = "https://github.com/fyhbauyg/muse-write"
 APP_NAME = "灵感续"
 APP_ID = "MuseWrite"
-VERSION = "1.0.80"
+VERSION = "1.0.81"
 CONTRACT_VERSION = 1
 CANDIDATE_COUNT = 3
 USER_AGENT = "MuseWrite/1.0 (pc)"
@@ -2876,6 +2876,13 @@ def apply_mw_theme(root):
         pass
 
 
+# PC 设置页不展示的字段：仅安卓使用、只读契约常量、以及内部隐藏字段（配置仍保留以兼容双端互拷）
+PC_UI_HIDDEN_KEYS = {
+    "float_ball_enabled", "float_ball_tap_action", "float_ball_long_press_action", "notification_enabled",
+    "schema_version", "candidate_count", "sentences_min", "log_redact",
+}
+
+
 class SettingsDialog:
     WIN_BG = "#F3F3F3"
     WIN_CARD = "#FFFFFF"
@@ -2925,9 +2932,10 @@ class SettingsDialog:
         brand = tk.Frame(sidebar, bg=BG)
         brand.pack(fill="x", padx=10, pady=(2, 10))
         tk.Label(brand, text="灵感续", bg=BG, fg=self.WIN_TEXT, font=("Microsoft YaHei UI", 13, "bold")).pack(anchor="w")
-        tk.Label(brand, text="设置 · v" + VERSION, bg=BG, fg=self.WIN_MUTED, font=("Microsoft YaHei UI", 8)).pack(anchor="w")
+        tk.Label(brand, text="偏好设置", bg=BG, fg=self.WIN_MUTED, font=("Microsoft YaHei UI", 8)).pack(anchor="w")
 
-        for i, (tab_name, specs) in enumerate(FIELD_TABS):
+        tabs = [(name, [sp for sp in specs if sp[0] not in PC_UI_HIDDEN_KEYS]) for name, specs in FIELD_TABS]
+        for i, (tab_name, specs) in enumerate(tabs):
             rowf = tk.Frame(sidebar, bg=BG)
             rowf.pack(fill="x", pady=1)
             bar = tk.Frame(rowf, bg=BG, width=3, height=28)
@@ -2958,7 +2966,7 @@ class SettingsDialog:
         pages_box.grid_rowconfigure(0, weight=1)
         pages_box.grid_columnconfigure(0, weight=1)
 
-        for i, (tab_name, specs) in enumerate(FIELD_TABS):
+        for i, (tab_name, specs) in enumerate(tabs):
             page = tk.Frame(pages_box, bg=BG)
             page.grid(row=0, column=0, sticky="nsew")
             tk.Label(page, text=tab_name, bg=BG, fg=self.WIN_TEXT, font=("Microsoft YaHei UI", 15, "bold")).pack(anchor="w", pady=(0, 8))
@@ -3003,7 +3011,22 @@ class SettingsDialog:
             self.vars["api_path"].trace_add("write", self._on_api_field_changed)
         self._update_api_preview()
         self._refresh_key_manager()
+        self._sync_parallel_attempts()
+        if "degrade_parallel_fill" in self.vars:
+            self.vars["degrade_parallel_fill"].trace_add("write", lambda *a: self._sync_parallel_attempts())
         self._select_page(0)
+
+    def _sync_parallel_attempts(self):
+        """「补足并发数」只在开启「并发单条补足」时可编辑；关闭时置灰，避免看起来像无用冗余项。"""
+        widget = self.widgets.get("degrade_parallel_attempts")
+        var = self.vars.get("degrade_parallel_fill")
+        if widget is None or var is None:
+            return
+        enabled = bool(var.get())
+        try:
+            widget.configure(state="normal" if enabled else "disabled")
+        except Exception:
+            pass
 
     def _on_api_field_changed(self, *args):
         if getattr(self, "_updating_api", False):
@@ -3327,11 +3350,6 @@ class SettingsDialog:
                 self.status.configure(text="已填入推荐风格「" + pick["style_label"] + "」等三项，点「保存」生效。")
             except Exception:
                 pass
-
-    def reset_style(self):
-        """只重置文风为默认（人称 / 心理两轴保持不动，与手机端一致）。"""
-        if "style_preset" in self.vars:
-            self.vars["style_preset"].set(style_label_zh("default"))
 
     def _text_value(self, key):
         widget = self.widgets.get(key)
