@@ -808,7 +808,22 @@ class SettingsActivity : Activity() {
 
     private fun probeBridge() {
         scope.launch {
-            val status = withContext(Dispatchers.IO) { BridgeManager.get(this@SettingsActivity).probe(force = true) }
+            val bm = BridgeManager.get(this@SettingsActivity)
+            // 修复：以前探测只查状态，从没主动申请 Shizuku/Sui 授权。服务在跑、未授权且可申请时先弹系统授权框。
+            if (bm.shizukuServiceRunning() && !bm.shizukuGranted()) {
+                if (bm.shizukuCanRequest()) {
+                    val asked = bm.requestShizukuPermission()
+                    privStatus?.text = if (asked) "正在请求 Sui/Shizuku 授权，请在弹出的窗口里点「允许」…" else "请求 Sui/Shizuku 授权失败（requestPermission 返回 false）"
+                    privStatus?.setTextColor(UiKit.ACCENT)
+                    com.congge.musewrite.core.MwLog.tryLog("priv", "probe: requestShizukuPermission returned=" + asked)
+                    if (asked) return@launch
+                } else {
+                    privStatus?.text = "Shizuku 服务在运行，但已被拒绝/需要到 Sui 或系统设置里手动授权（不能再次弹窗）"
+                    privStatus?.setTextColor(UiKit.WARN)
+                    com.congge.musewrite.core.MwLog.tryLog("priv", "probe: shizuku running but not granted and cannot request rationale=" + bm.shizukuGranted())
+                }
+            }
+            val status = withContext(Dispatchers.IO) { bm.probe(force = true) }
             val label = when (status.channel) {
                 Channel.SHIZUKU -> "Sui(Shizuku) 就绪"
                 Channel.SU -> "su 就绪"
@@ -816,6 +831,16 @@ class SettingsActivity : Activity() {
             }
             privStatus?.text = "特权通道：" + label + " · " + status.detail
             privStatus?.setTextColor(if (status.channel == Channel.NONE) UiKit.WARN else UiKit.ACCENT)
+        }
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == com.congge.musewrite.priv.ShizukuBridge.REQ_SHIZUKU) {
+            val granted = grantResults.isNotEmpty() && grantResults[0] == android.content.pm.PackageManager.PERMISSION_GRANTED
+            com.congge.musewrite.core.MwLog.tryLog("priv", "probe: Shizuku permission result granted=" + granted)
+            toast(if (granted) "Sui/Shizuku 已授权，正在重新探测…" else "Sui/Shizuku 授权被拒绝")
+            probeBridge()
         }
     }
 
