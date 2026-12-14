@@ -2,13 +2,13 @@
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
   <Package Name="灵感续 MuseWrite"
            Manufacturer="MuseWrite"
-           Version="1.0.62"
+           Version="1.0.63"
            UpgradeCode="8f3c2a41-6b7d-4e59-9a10-2c5e7b9d4a63"
            Scope="perMachine"
            Language="2052"
            Codepage="65001"
            Compressed="yes"
-           ProductCode="a013ca75-656f-491c-954c-abd8e5052c62">
+           ProductCode="30373543-85e9-4456-a98d-55345d7e7e67">
 
     <SummaryInformation Description="灵感续 MuseWrite 三句候选续写工具" />
 

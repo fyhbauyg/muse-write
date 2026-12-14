@@ -964,8 +964,9 @@ class FloatBallService : Service() {
             removePanel()
             return
         }
-        // 微信等自绘输入框拒绝无障碍写入：候选已在剪贴板里，用特权通道（Shizuku / su）向当前焦点输入框发粘贴键
-        if (res.mode == "clipboard") {
+        // 微信等自绘输入框拒绝无障碍写入（mode=none/MW-E141 或 mode=clipboard/MW-E142）：候选先放剪贴板，
+        // 再用特权通道（Shizuku / su）向当前焦点输入框发 KEYCODE_PASTE 粘贴键。以前只在 mode==clipboard 时走这里，漏了 mode=none。
+        run {
             reader.copyToClipboard(c.text)
             log.i("insert", "a11y write failed -> privileged KEYCODE_PASTE(279)")
             scope.launch {
