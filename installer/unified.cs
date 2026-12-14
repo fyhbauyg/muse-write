@@ -19,7 +19,7 @@ namespace MuseWriteLauncher
 {
     static class Program
     {
-        const string VER = "1.0.47";
+        const string VER = "1.0.48";
         const string PAYLOAD = "payload.zip";
         static readonly Color ACCENT = Color.FromArgb(0x2F, 0x6F, 0x5B);
         static readonly Color MUTED = Color.FromArgb(0x6B, 0x72, 0x80);
@@ -156,7 +156,11 @@ namespace MuseWriteLauncher
             ExtractPayload(dir);
             string exe = Path.Combine(dir, "MuseWrite.exe");
             string appExe = Path.Combine(dir, "MuseWriteApp.exe");
-            if (File.Exists(exe) && !File.Exists(appExe)) File.Move(exe, appExe);   // 本体改名
+            if (File.Exists(exe))
+            {
+                try { File.Copy(exe, appExe, true); File.Delete(exe); }   // 本体改名（覆盖旧版本体，支持升级安装）
+                catch (Exception ux) { throw new Exception("无法替换正在运行的旧版本，请先从托盘退出灵感续再重试：" + ux.Message); }
+            }
             if (!File.Exists(appExe)) throw new Exception("解包后找不到 MuseWriteApp.exe");
             string self = Application.ExecutablePath;
             if (!string.Equals(Path.GetFullPath(self), Path.GetFullPath(exe), StringComparison.OrdinalIgnoreCase))

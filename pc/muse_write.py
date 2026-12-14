@@ -60,7 +60,7 @@ from datetime import datetime
 REPO_URL = "https://github.com/fyhbauyg/muse-write"
 APP_NAME = "灵感续"
 APP_ID = "MuseWrite"
-VERSION = "1.0.47"
+VERSION = "1.0.48"
 CONTRACT_VERSION = 1
 CANDIDATE_COUNT = 3
 USER_AGENT = "MuseWrite/1.0 (pc)"
@@ -1842,6 +1842,7 @@ class Overlay:
     def __init__(self, app):
         self.app = app
         self.win = tk.Toplevel(app.root)
+        apply_window_icon(self.win)
         self.win.withdraw()
         self.win.overrideredirect(True)
         self.win.attributes("-topmost", True)
@@ -2138,6 +2139,99 @@ FIELD_TABS = [
 ]
 
 
+
+# ============================================================================
+# 现代化界面主题（深绿主色，与 Android 端一致）
+# ============================================================================
+MW_PALETTE = {
+    "bg": "#EEF3F0", "card": "#FFFFFF", "accent": "#2F6F5B", "accent_dark": "#24594A",
+    "text": "#1B2A24", "muted": "#6B7A74", "border": "#D6E2DC", "tab": "#DCE8E2",
+}
+
+
+def apply_window_icon(win):
+    """给 Tk 窗口换上软件图标（资源目录或源码 assets 目录里的 musewrite.ico）。"""
+    try:
+        base = getattr(sys, "_MEIPASS", None) or os.path.dirname(os.path.abspath(sys.executable))
+        cands = [os.path.join(base, "resources", "musewrite.ico"),
+                 os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets", "musewrite.ico")]
+        for ico in cands:
+            if os.path.exists(ico):
+                win.iconbitmap(ico)
+                return True
+    except Exception:
+        pass
+    return False
+
+
+def apply_mw_theme(root):
+    """全局 ttk 主题：clam + 深绿点缀 + 微软雅黑，去掉原生灰色老气外观。"""
+    p = MW_PALETTE
+    try:
+        style = ttk.Style(root)
+        try:
+            style.theme_use("clam")
+        except Exception:
+            pass
+
+        def sc(name, **kw):
+            try:
+                style.configure(name, **kw)
+            except Exception:
+                pass
+
+        def sm(name, **kw):
+            try:
+                style.map(name, **kw)
+            except Exception:
+                pass
+
+        font = ("Microsoft YaHei UI", 10)
+        sc(".", background=p["bg"], foreground=p["text"], font=font)
+        sc("TFrame", background=p["bg"])
+        sc("Card.TFrame", background=p["card"])
+        sc("Bar.TFrame", background=p["bg"])
+        sc("TLabel", background=p["bg"], foreground=p["text"])
+        sc("Card.TLabel", background=p["card"], foreground=p["text"])
+        sc("Muted.TLabel", background=p["bg"], foreground=p["muted"], font=("Microsoft YaHei UI", 9))
+        sc("Hint.TLabel", background=p["card"], foreground=p["muted"], font=("Microsoft YaHei UI", 9))
+        sc("Title.TLabel", background=p["bg"], foreground=p["accent"], font=("Microsoft YaHei UI", 18, "bold"))
+        sc("Sub.TLabel", background=p["bg"], foreground=p["muted"], font=("Microsoft YaHei UI", 9))
+        sc("Link.TLabel", background=p["bg"], foreground="#1D6FD8", font=("Microsoft YaHei UI", 9))
+        # 按钮
+        sc("TButton", background="#FFFFFF", foreground=p["text"], bordercolor=p["border"], lightcolor="#FFFFFF",
+           darkcolor="#FFFFFF", borderwidth=1, focusthickness=0, padding=(14, 6), relief="flat", font=font)
+        sm("TButton", background=[("active", "#E8F1EC"), ("pressed", "#D8E8E0"), ("disabled", "#F1F5F3")],
+           bordercolor=[("active", p["accent"])], foreground=[("disabled", "#A0AEA8")])
+        sc("Accent.TButton", background=p["accent"], foreground="#FFFFFF", bordercolor=p["accent"], lightcolor=p["accent"],
+           darkcolor=p["accent"], borderwidth=0, padding=(18, 7), relief="flat", font=("Microsoft YaHei UI", 10, "bold"))
+        sm("Accent.TButton", background=[("active", p["accent_dark"]), ("pressed", p["accent_dark"])],
+           foreground=[("active", "#FFFFFF")], lightcolor=[("active", p["accent_dark"])], darkcolor=[("active", p["accent_dark"])])
+        # 勾选框
+        sc("TCheckbutton", background=p["card"], foreground=p["text"], focuscolor=p["card"], indicatorcolor="#FFFFFF",
+           indicatormargin=(0, 0, 8, 0), font=font)
+        sm("TCheckbutton", background=[("active", p["card"])], indicatorcolor=[("selected", p["accent"]), ("active", "#EAF3EE")],
+           foreground=[("disabled", p["muted"])])
+        # 输入框 / 下拉
+        sc("TEntry", fieldbackground="#FFFFFF", foreground=p["text"], bordercolor=p["border"], lightcolor=p["border"],
+           darkcolor=p["border"], padding=5, relief="flat")
+        sm("TEntry", bordercolor=[("focus", p["accent"])], lightcolor=[("focus", p["accent"])], darkcolor=[("focus", p["accent"])])
+        sc("TCombobox", fieldbackground="#FFFFFF", background="#FFFFFF", foreground=p["text"], bordercolor=p["border"],
+           lightcolor=p["border"], darkcolor=p["border"], arrowcolor=p["accent"], padding=4)
+        sm("TCombobox", fieldbackground=[("readonly", "#FFFFFF")], selectbackground=[("readonly", "#FFFFFF")],
+           selectforeground=[("readonly", p["text"])], bordercolor=[("focus", p["accent"])])
+        # 选项卡
+        sc("TNotebook", background=p["bg"], borderwidth=0, tabmargins=(2, 0, 2, 0))
+        sc("TNotebook.Tab", background=p["tab"], foreground=p["muted"], padding=(16, 9), borderwidth=0,
+           font=("Microsoft YaHei UI", 10))
+        sm("TNotebook.Tab", background=[("selected", p["card"]), ("active", "#E7F1EC")],
+           foreground=[("selected", p["accent"]), ("active", p["text"])], expand=[("selected", (0, 0, 0, 0))])
+        # 滚动条
+        sc("Vertical.TScrollbar", background="#C9D8D1", troughcolor="#F3F7F5", bordercolor="#F3F7F5", arrowcolor=p["accent"], relief="flat")
+    except Exception:
+        pass
+
+
 class SettingsDialog:
     def __init__(self, app):
         self.app = app
@@ -2146,10 +2240,11 @@ class SettingsDialog:
         self.kinds = {}
         self.widgets = {}
         self.win = tk.Toplevel(app.root)
+        apply_window_icon(self.win)
         self.win.title("灵感续 · 设置")
-        self.win.geometry("780x660")
-        self.win.minsize(720, 560)
-        self.win.configure(bg="#f3f4f6")
+        self.win.geometry("820x720")
+        self.win.minsize(760, 600)
+        self.win.configure(bg=MW_PALETTE["bg"])
         self.win.protocol("WM_DELETE_WINDOW", self.close)
         self.schema = load_schema() or {}
         self.enums = {}
@@ -2158,34 +2253,65 @@ class SettingsDialog:
                 self.enums[key] = list(spec["enum"])
         self.styles = app.pack.style_names() or ["default"]
 
-        notebook = ttk.Notebook(self.win)
-        notebook.pack(fill="both", expand=True, padx=10, pady=(10, 0))
-        for tab_name, specs in FIELD_TABS:
-            frame = ttk.Frame(notebook, padding=12)
-            notebook.add(frame, text=tab_name)
-            frame.columnconfigure(1, weight=1)
-            for row, (key, label, kind, hint) in enumerate(specs):
-                self._build_row(frame, row, key, label, kind, hint)
+        # 顶部标题区
+        header = ttk.Frame(self.win, style="Bar.TFrame")
+        header.pack(fill="x", padx=20, pady=(16, 8))
+        left = ttk.Frame(header, style="Bar.TFrame")
+        left.pack(side="left")
+        ttk.Label(left, text="灵感续", style="Title.TLabel").pack(anchor="w")
+        ttk.Label(left, text="设置  ·  v" + VERSION, style="Sub.TLabel").pack(anchor="w", pady=(1, 0))
+        ttk.Label(header, text="Ctrl+Alt+Space 生成     Ctrl+Alt+S 设置     Ctrl+Alt+X 收起", style="Muted.TLabel").pack(side="right", anchor="s", pady=(0, 3))
 
-        bar = ttk.Frame(self.win)
-        bar.pack(fill="x", padx=10, pady=10)
+        # 选项卡 + 每页一张白色卡片（可滚动）
+        notebook = ttk.Notebook(self.win)
+        notebook.pack(fill="both", expand=True, padx=16, pady=(2, 0))
+        for tab_name, specs in FIELD_TABS:
+            outer = ttk.Frame(notebook, style="Card.TFrame")
+            notebook.add(outer, text=tab_name)
+            canvas = tk.Canvas(outer, bg=MW_PALETTE["card"], highlightthickness=0, bd=0)
+            vsb = ttk.Scrollbar(outer, orient="vertical", command=canvas.yview)
+            canvas.configure(yscrollcommand=vsb.set)
+            vsb.pack(side="right", fill="y")
+            canvas.pack(side="left", fill="both", expand=True)
+            card = ttk.Frame(canvas, style="Card.TFrame", padding=(22, 16, 22, 18))
+            win_id = canvas.create_window((0, 0), window=card, anchor="nw")
+            card.columnconfigure(1, weight=1)
+
+            def _on_card(event, c=canvas, w=win_id):
+                c.configure(scrollregion=c.bbox("all"))
+                try:
+                    c.itemconfigure(w, width=c.winfo_width())
+                except Exception:
+                    pass
+            card.bind("<Configure>", _on_card)
+            canvas.bind("<Configure>", _on_card)
+            canvas.bind("<Enter>", lambda e, c=canvas: c.bind_all("<MouseWheel>", lambda ev, cc=c: cc.yview_scroll(int(-ev.delta / 120), "units")))
+            canvas.bind("<Leave>", lambda e, c=canvas: c.unbind_all("<MouseWheel>"))
+            for row, (key, label, kind, hint) in enumerate(specs):
+                self._build_row(card, row, key, label, kind, hint)
+            card.columnconfigure(0, minsize=150)
+
+        # 底部：主操作按钮
+        bar = ttk.Frame(self.win, style="Bar.TFrame")
+        bar.pack(fill="x", padx=18, pady=(12, 4))
         ttk.Button(bar, text="测试连接 / 拉模型", command=self.test_connection).pack(side="left")
         ttk.Button(bar, text="打开配置目录", command=self.open_config_dir).pack(side="left", padx=(8, 0))
-        ttk.Button(bar, text="保存", command=self.save).pack(side="right")
+        ttk.Button(bar, text="保存", style="Accent.TButton", command=self.save).pack(side="right")
         ttk.Button(bar, text="取消", command=self.close).pack(side="right", padx=(0, 8))
-        link = ttk.Label(self.win, text="项目主页 / 更新日志：" + REPO_URL,
-                         foreground="#1d4ed8", cursor="hand2")
-        link.pack(fill="x", padx=12, pady=(0, 2))
+
+        # 底部：关于信息
+        footer = ttk.Frame(self.win, style="Bar.TFrame")
+        footer.pack(fill="x", padx=20, pady=(2, 10))
+        link = ttk.Label(footer, text="项目主页 / 更新日志：" + REPO_URL, style="Link.TLabel", cursor="hand2")
+        link.pack(anchor="w")
         link.bind("<Button-1>", lambda e: webbrowser.open(REPO_URL))
-        ver = ttk.Label(self.win, text="当前版本 v" + VERSION + "　（点上面的地址可打开浏览器；不会自动安装更新）",
-                        foreground="#6b7280")
-        ver.pack(fill="x", padx=12, pady=(0, 4))
-        self.status = ttk.Label(self.win, text="配置保存在：" + app.config_file, foreground="#6b7280")
-        self.status.pack(fill="x", padx=12, pady=(0, 8))
+        ttk.Label(footer, text="当前版本 v" + VERSION + "　点上面的地址用浏览器打开（不会自动安装更新）", style="Muted.TLabel").pack(anchor="w", pady=(1, 0))
+        self.status = ttk.Label(footer, text="配置保存在：" + app.config_file, style="Muted.TLabel")
+        self.status.pack(anchor="w", pady=(1, 0))
 
     def _build_row(self, parent, row, key, label, kind, hint):
-        anchor = ttk.Label(parent, text=label)
-        anchor.grid(row=row * 2, column=0, sticky="w", pady=(6, 0), padx=(0, 10))
+        anchor = ttk.Label(parent, text=label, style="Card.TLabel")
+        anchor.grid(row=row * 2, column=0, sticky="w", pady=(9, 0), padx=(0, 14))
         self.kinds[key] = kind
         value = self.cfg.get(key, DEFAULT_CONFIG.get(key))
         if kind == "bool":
@@ -2215,26 +2341,26 @@ class SettingsDialog:
             widget = ttk.Entry(parent, textvariable=var, state="readonly")
         elif kind == "hotkey":
             var = tk.StringVar(value=str(value or ""))
-            holder = ttk.Frame(parent)
+            holder = ttk.Frame(parent, style="Card.TFrame")
             widget = ttk.Entry(holder, textvariable=var)
             widget.pack(side="left", fill="x", expand=True)
             ttk.Button(holder, text="捕获", width=6,
                        command=lambda k=key: self.capture_hotkey(k)).pack(side="left", padx=(6, 0))
             widget = holder
         elif kind == "headers":
-            widget = tk.Text(parent, height=3, width=42, wrap="none")
+            widget = tk.Text(parent, height=3, width=42, wrap="none", bg="#FFFFFF", fg=MW_PALETTE["text"], relief="flat", highlightthickness=1, highlightbackground=MW_PALETTE["border"], highlightcolor=MW_PALETTE["accent"], font=("Consolas", 10))
             lines = []
             if isinstance(value, dict):
                 lines = [str(k) + " = " + str(v) for k, v in value.items()]
             widget.insert("1.0", "\n".join(lines))
             var = None
         elif kind == "text":
-            widget = tk.Text(parent, height=2, width=42, wrap="word")
+            widget = tk.Text(parent, height=2, width=42, wrap="word", bg="#FFFFFF", fg=MW_PALETTE["text"], relief="flat", highlightthickness=1, highlightbackground=MW_PALETTE["border"], highlightcolor=MW_PALETTE["accent"], font=("Microsoft YaHei UI", 10))
             widget.insert("1.0", str(value or ""))
             var = None
         elif kind == "dir":
             var = tk.StringVar(value=str(value or ""))
-            holder = ttk.Frame(parent)
+            holder = ttk.Frame(parent, style="Card.TFrame")
             widget = ttk.Entry(holder, textvariable=var)
             widget.pack(side="left", fill="x", expand=True)
             ttk.Button(holder, text="选择…", width=7,
@@ -2247,8 +2373,8 @@ class SettingsDialog:
         self.vars[key] = var
         self.widgets[key] = widget
         if hint:
-            ttk.Label(parent, text=hint, foreground="#6b7280").grid(
-                row=row * 2 + 1, column=1, sticky="w", pady=(1, 0))
+            ttk.Label(parent, text=hint, style="Hint.TLabel").grid(
+                row=row * 2 + 1, column=1, sticky="w", pady=(2, 4))
 
     def _text_value(self, key):
         widget = self.widgets.get(key)
@@ -2603,6 +2729,7 @@ class FloatBall:
         self._drag = None
         self._moved = False
         self.win = tk.Toplevel(app.root)
+        apply_window_icon(self.win)
         self.win.overrideredirect(True)
         self.win.configure(bg=self.COLOR)
         try:
@@ -2724,6 +2851,12 @@ class MuseWriteApp:
         self.root = tk.Tk()
         self.root.withdraw()
         self.root.title(APP_NAME)
+        apply_window_icon(self.root)
+        apply_mw_theme(self.root)
+        try:
+            self.root.option_add("*Font", ("Microsoft YaHei UI", 10))
+        except Exception:
+            pass
         self.root.report_callback_exception = self._tk_exception
         self.queue = queue.Queue()
         self.overlay = Overlay(self)
@@ -2991,6 +3124,7 @@ class MuseWriteApp:
         """有新版：点「立即更新」自动下载并替换自身；「打开下载页」只是手动兜底。"""
         try:
             win = tk.Toplevel(self.root)
+            apply_window_icon(win)
             win.title("有新版本 v" + tag)
             win.configure(bg="#f3f4f6")
             win.geometry("470x320")
@@ -3026,6 +3160,7 @@ class MuseWriteApp:
                 webbrowser.open(page)
             return
         win = tk.Toplevel(self.root)
+        apply_window_icon(win)
         win.title("正在更新到 v" + tag)
         win.configure(bg="#f3f4f6")
         win.geometry("420x150")
