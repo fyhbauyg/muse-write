@@ -8,6 +8,7 @@
     "schema_version",
     "endpoint",
     "model",
+    "vendor_preset",
     "api_key",
     "api_key_source",
     "api_key_env",
@@ -116,6 +117,11 @@
       "type": "boolean",
       "description": "允许非环回 http://",
       "default": true
+    },
+    "vendor_preset": {
+      "type": "string",
+      "description": "厂商预设 id（来源 Chatbox/DSH 厂商目录，见 vendors.json）；custom=不改接口/模型",
+      "default": "custom"
     },
     "temperature": {
       "type": "number",

@@ -67,7 +67,7 @@ for (const f of examples) {
   eq('candidate_count 恒为 3 (' + f + ')', cfg.candidate_count, 3);
   ok('log_redact 恒为 true (' + f + ')', cfg.log_redact === true);
 }
-eq('schema 字段数', Object.keys(schema.properties).length, 59);
+eq('schema 字段数', Object.keys(schema.properties).length, 60);
 const pcCfg = JSON.parse(readFileSync(P(examples[0]), 'utf8'));
 const andCfg = JSON.parse(readFileSync(P(examples[1]), 'utf8'));
 eq('PC 与 Android 字段集合完全一致', Object.keys(pcCfg).sort().join(','), Object.keys(andCfg).sort().join(','));
@@ -170,6 +170,8 @@ const copies = [
   ['android/app/src/main/assets/errors.json', 'spec/errors.json'],
   ['pc/resources/config.schema.json', 'spec/config.schema.json'],
   ['android/app/src/main/assets/config.schema.json', 'spec/config.schema.json'],
+  ['pc/resources/vendors.json', 'spec/vendors.json'],
+  ['android/app/src/main/assets/vendors.json', 'spec/vendors.json'],
 ];
 for (const [dst, src] of copies) {
   if (!existsSync(P(dst))) { ok('副本存在 ' + dst, false, '先跑 node shared/scripts/sync_prompt.mjs'); continue; }

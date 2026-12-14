@@ -60,7 +60,7 @@ from datetime import datetime
 REPO_URL = "https://github.com/fyhbauyg/muse-write"
 APP_NAME = "灵感续"
 APP_ID = "MuseWrite"
-VERSION = "1.0.73"
+VERSION = "1.0.76"
 CONTRACT_VERSION = 1
 CANDIDATE_COUNT = 3
 USER_AGENT = "MuseWrite/1.0 (pc)"
@@ -139,6 +139,7 @@ DEFAULT_CONFIG = {
     "schema_version": 1,
     "endpoint": "http://127.0.0.1:8080/v1/chat/completions",
     "model": "Qwen3.5",
+    "vendor_preset": "custom",
     "api_key": "",
     "api_key_source": "env",
     "api_key_env": "MUSEWRITE_API_KEY",
@@ -215,6 +216,19 @@ def load_schema(path=""):
         return None
     with open(found, "r", encoding="utf-8-sig") as fh:
         return json.load(fh)
+
+
+def load_vendors():
+    """厂商预设目录（spec/vendors.json，来源 Chatbox providers 定义 + DSH pi-ai provider-data）。"""
+    found = find_resource("vendors.json")
+    if not found:
+        return []
+    try:
+        with open(found, "r", encoding="utf-8-sig") as fh:
+            data = json.load(fh)
+        return [v for v in data.get("vendors", []) if isinstance(v, dict) and v.get("id")]
+    except Exception:
+        return []
 
 
 def _type_ok(kind, value):
@@ -2589,6 +2603,7 @@ class Overlay:
 
 FIELD_TABS = [
     ("连接", [
+        ("vendor_preset", "厂商预设", "vendor", "收录自 Chatbox 与 DSH 的厂商预置。选一个厂商会填入它的兼容接口地址、默认模型、思考参数格式；之后仍可手动改。默认自定义/本地不改动。"),
         ("endpoint", "接口地址", "str", "完整的 /v1/chat/completions 地址"),
         ("model", "模型名", "model", "从 /v1/models 拉取；取不到可直接手填"),
         ("api_key", "密钥", "secret", "填了就用，留空就不发 Authorization；日志里一律打码"),
@@ -2776,6 +2791,8 @@ class SettingsDialog:
         self.win.configure(bg=self.WIN_BG)
         self.win.protocol("WM_DELETE_WINDOW", self.close)
         self.schema = load_schema() or {}
+        self.vendors = load_vendors()
+        self.vendor_by_label = {v.get("name", v["id"]): v for v in self.vendors}
         self.enums = {}
         for key, spec in (self.schema.get("properties") or {}).items():
             if isinstance(spec, dict) and isinstance(spec.get("enum"), list):
@@ -2849,6 +2866,8 @@ class SettingsDialog:
             canvas.bind("<Leave>", lambda e, c=canvas: c.unbind_all("<MouseWheel>"))
             for row, (key, label, kind, hint) in enumerate(specs):
                 self._build_row(card, row, key, label, kind, hint)
+            if tab_name == "连接":
+                self._build_conn_helpers(card, len(specs))
             if any(spec[0] == "style_preset" for spec in specs):
                 self._build_style_helpers(card, len(specs))
             card.columnconfigure(0, minsize=140)
@@ -2860,8 +2879,7 @@ class SettingsDialog:
         self.status.pack(fill="x", pady=(6, 2))
         bar = tk.Frame(main, bg=BG)
         bar.pack(fill="x", pady=(2, 0))
-        ttk.Button(bar, text="测试连接 / 拉模型", command=self.test_connection).pack(side="left")
-        ttk.Button(bar, text="打开配置目录", command=self.open_config_dir).pack(side="left", padx=(8, 0))
+        ttk.Button(bar, text="打开配置目录", command=self.open_config_dir).pack(side="left")
         ttk.Button(bar, text="保存", style="Accent.TButton", command=self.save).pack(side="right")
         ttk.Button(bar, text="取消", command=self.close).pack(side="right", padx=(0, 8))
 
@@ -2898,6 +2916,13 @@ class SettingsDialog:
             cur = "" if value is None else str(value)
             var = tk.StringVar(value=labels_map.get(cur, cur))
             widget = ttk.Combobox(parent, textvariable=var, values=options, state="readonly")
+        elif kind == "vendor":
+            options = [v.get("name", v["id"]) for v in self.vendors]
+            cur_id = str(value or "custom")
+            cur_label = next((v.get("name", v["id"]) for v in self.vendors if v["id"] == cur_id), cur_id)
+            var = tk.StringVar(value=cur_label)
+            widget = ttk.Combobox(parent, textvariable=var, values=options, state="readonly")
+            widget.bind("<<ComboboxSelected>>", lambda e: self._apply_vendor())
         elif kind == "style":
             options = [style_label_zh(x) for x in self.styles]
             cur = str(value if value is not None else "default")
@@ -2962,6 +2987,36 @@ class SettingsDialog:
             ttk.Label(parent, text=hint, style="Hint.TLabel").grid(
                 row=row * 2 + 1, column=1, sticky="w", pady=(2, 4))
 
+    def _apply_vendor(self):
+        """选厂商预设：填 endpoint / model / thinking_api；thinking_effort 保持用户当前选择（默认 off）。"""
+        var = self.vars.get("vendor_preset")
+        v = self.vendor_by_label.get(var.get()) if var is not None else None
+        if not v or v.get("id") == "custom":
+            return
+        if v.get("endpoint") and "endpoint" in self.vars:
+            self.vars["endpoint"].set(str(v["endpoint"]))
+        models = [str(x) for x in (v.get("models") or []) if str(x)]
+        if "model" in self.vars:
+            w = self.widgets.get("model")
+            if isinstance(w, ttk.Combobox):
+                w.configure(values=models)
+            if models:
+                self.vars["model"].set(models[0])
+        api = str(v.get("thinking_api") or "auto")
+        if "thinking_api" in self.vars:
+            self.vars["thinking_api"].set(THINKING_API_LABELS.get(api, api))
+        note = str(v.get("note") or "")
+        auth = str(v.get("auth") or "api_key")
+        msg = "已选厂商：" + str(v.get("name")) + "；已填入接口地址 / 默认模型 / 思考参数格式，点「保存」生效。"
+        if models:
+            msg += " 模型可手动改成该厂商的其他模型。"
+        if auth == "oauth" or note:
+            msg += " " + note
+        try:
+            self.status.configure(text=msg)
+        except Exception:
+            pass
+
     def pick_file(self, key):
         var = self.vars.get(key)
         if var is None:
@@ -2972,12 +3027,17 @@ class SettingsDialog:
         if chosen:
             var.set(chosen)
 
+    def _build_conn_helpers(self, card, row):
+        """「连接」页底部：测试连接 / 拉模型（属于连接配置，不放全局底栏）。"""
+        holder = ttk.Frame(card, style="Card.TFrame")
+        holder.grid(row=row * 2 + 1, column=0, columnspan=2, sticky="w", pady=(14, 4))
+        ttk.Button(holder, text="测试连接 / 拉模型", command=self.test_connection).pack(side="left")
+
     def _build_style_helpers(self, card, row):
         """「采样」页底部：用我的文章自动选风格 / 恢复默认风格。"""
         holder = ttk.Frame(card, style="Card.TFrame")
         holder.grid(row=row * 2 + 1, column=0, columnspan=2, sticky="w", pady=(14, 4))
         ttk.Button(holder, text="用我的文章自动选风格…", command=self.auto_pick_style).pack(side="left")
-        ttk.Button(holder, text="恢复默认风格", command=self.reset_style).pack(side="left", padx=(8, 0))
 
     def auto_pick_style(self):
         chosen = filedialog.askopenfilename(
@@ -3135,6 +3195,9 @@ class SettingsDialog:
                     val = ENUM_VALUE_BY_LABEL.get(key, {}).get(val, val)
                 elif kind == "style":
                     val = STYLE_KEY_BY_LABEL.get(val, val)
+                elif kind == "vendor":
+                    v = self.vendor_by_label.get(val)
+                    val = v["id"] if v else "custom"
                 cfg[key] = val
         cfg["candidate_count"] = CANDIDATE_COUNT
         cfg["sentences_min"] = 1
@@ -4216,7 +4279,7 @@ def selftest(verbose=False):
     schema = load_schema()
     check("config.schema.json 可加载", schema is not None, find_resource("config.schema.json") or "未找到")
     required = set((schema or {}).get("required") or [])
-    check("配置字段数与契约一致（59）", len(DEFAULT_CONFIG) == 59, "实际 " + str(len(DEFAULT_CONFIG)))
+    check("配置字段数与契约一致（60）", len(DEFAULT_CONFIG) == 60, "实际 " + str(len(DEFAULT_CONFIG)))
     check("默认字段集合与 schema required 一致", set(DEFAULT_CONFIG) == required,
           "多出 " + str(sorted(set(DEFAULT_CONFIG) - required)) + " 缺少 " + str(sorted(required - set(DEFAULT_CONFIG))))
     props = (schema or {}).get("properties") or {}

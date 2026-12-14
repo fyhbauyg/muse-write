@@ -1,0 +1,852 @@
+{
+  "source": [
+    "chatboxai/chatbox src/shared/providers/definitions",
+    "deepseek-ai/deepseek-harness packages/llm/llm-pi-ai/src/provider-data.generated.ts"
+  ],
+  "generated": "2026-12-15",
+  "vendors": [
+    {
+      "id": "custom",
+      "name": "自定义 / 本地 OpenAI 兼容",
+      "endpoint": "http://127.0.0.1:8080/v1/chat/completions",
+      "models": [
+        "Qwen3.5"
+      ],
+      "thinking_api": "auto",
+      "auth": "none",
+      "note": "保留当前接口与模型；只改思考强度"
+    },
+    {
+      "id": "openai",
+      "name": "OpenAI",
+      "endpoint": "https://api.openai.com/v1/chat/completions",
+      "models": [
+        "gpt-6.2-astra",
+        "gpt-6.2-sol",
+        "gpt-6-astra",
+        "gpt-6.1-sol",
+        "gpt-6.1-terra",
+        "gpt-6-luna",
+        "gpt-5.6-sol",
+        "gpt-5.6-terra",
+        "gpt-5.6-luna",
+        "gpt-5.4",
+        "gpt-5.4-mini",
+        "gpt-5.4-nano"
+      ],
+      "thinking_api": "openai",
+      "auth": "api_key",
+      "note": ""
+    },
+    {
+      "id": "claude",
+      "name": "Anthropic Claude（OpenAI 兼容层）",
+      "endpoint": "https://api.anthropic.com/v1/chat/completions",
+      "models": [
+        "claude-fable-5-2",
+        "claude-fable-5-1",
+        "claude-opus-5-5",
+        "claude-sonnet-5-5",
+        "claude-haiku-5-5",
+        "claude-fable-5",
+        "claude-opus-5",
+        "claude-sonnet-5",
+        "claude-opus-4-8",
+        "claude-opus-4-7",
+        "claude-opus-4-6",
+        "claude-sonnet-4-6"
+      ],
+      "thinking_api": "openai",
+      "auth": "api_key",
+      "note": ""
+    },
+    {
+      "id": "gemini",
+      "name": "Google Gemini（OpenAI 兼容）",
+      "endpoint": "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
+      "models": [
+        "gemini-4-neon",
+        "gemini-4-carbon",
+        "gemini-4-argon",
+        "gemini-4-hydrogen",
+        "gemini-3.8-flash",
+        "gemini-3.7-flash",
+        "gemini-3.6-flash",
+        "gemini-3.5-flash",
+        "gemini-3.5-flash-lite",
+        "gemini-3.1-pro-preview",
+        "gemini-3.1-flash-lite",
+        "gemini-3-flash-preview"
+      ],
+      "thinking_api": "openai",
+      "auth": "api_key",
+      "note": ""
+    },
+    {
+      "id": "deepseek",
+      "name": "DeepSeek",
+      "endpoint": "https://api.deepseek.com/v1/chat/completions",
+      "models": [
+        "deepseek-flash",
+        "deepseek-v4-pro"
+      ],
+      "thinking_api": "deepseek",
+      "auth": "api_key",
+      "note": ""
+    },
+    {
+      "id": "qwen",
+      "name": "阿里云 Qwen / 通义千问",
+      "endpoint": "https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions",
+      "models": [
+        "qwen4-max",
+        "qwen3.8-max",
+        "qwen3.8-flash",
+        "qwen3.7-max",
+        "qwen3.7-plus",
+        "qwen3.6-plus",
+        "qwen3.6-flash",
+        "qwen3-coder-plus",
+        "qwen3-vl-plus"
+      ],
+      "thinking_api": "qwen",
+      "auth": "api_key",
+      "note": ""
+    },
+    {
+      "id": "minimax",
+      "name": "MiniMax（国际）",
+      "endpoint": "https://api.minimax.io/v1/chat/completions",
+      "models": [
+        "MiniMax-M4",
+        "MiniMax-M3.1-Flash"
+      ],
+      "thinking_api": "openai",
+      "auth": "api_key",
+      "note": ""
+    },
+    {
+      "id": "minimax-cn",
+      "name": "MiniMax（国内）",
+      "endpoint": "https://api.minimaxi.com/v1/chat/completions",
+      "models": [
+        "MiniMax-M4",
+        "MiniMax-M3.1-Flash"
+      ],
+      "thinking_api": "openai",
+      "auth": "api_key",
+      "note": ""
+    },
+    {
+      "id": "moonshot",
+      "name": "Moonshot / Kimi（国际）",
+      "endpoint": "https://api.moonshot.ai/v1/chat/completions",
+      "models": [
+        "kimi-k3.1-pro",
+        "kimi-k3.1-pro-highspeed"
+      ],
+      "thinking_api": "openai",
+      "auth": "api_key",
+      "note": ""
+    },
+    {
+      "id": "moonshot-cn",
+      "name": "Moonshot / Kimi（国内）",
+      "endpoint": "https://api.moonshot.cn/v1/chat/completions",
+      "models": [
+        "kimi-k3.1-pro",
+        "kimi-k3.1-pro-highspeed"
+      ],
+      "thinking_api": "openai",
+      "auth": "api_key",
+      "note": ""
+    },
+    {
+      "id": "siliconflow",
+      "name": "SiliconFlow 硅基流动",
+      "endpoint": "https://api.siliconflow.cn/v1/chat/completions",
+      "models": [
+        "deepseek-ai/DeepSeek-V4-Pro",
+        "deepseek-ai/DeepSeek-V4-Flash",
+        "moonshotai/Kimi-K2.7-Code",
+        "zai-org/GLM-5.2",
+        "Qwen/Qwen3.6-27B",
+        "Qwen/Qwen3.6-35B-A3B",
+        "deepseek-ai/DeepSeek-V3.2",
+        "deepseek-ai/DeepSeek-R1",
+        "Pro/deepseek-ai/DeepSeek-R1",
+        "moonshotai/Kimi-K2.6",
+        "zai-org/GLM-5.1",
+        "zai-org/GLM-5V-Turbo"
+      ],
+      "thinking_api": "auto",
+      "auth": "api_key",
+      "note": ""
+    },
+    {
+      "id": "openrouter",
+      "name": "OpenRouter",
+      "endpoint": "https://openrouter.ai/api/v1/chat/completions",
+      "models": [
+        "openai/gpt-6.2-astra",
+        "openai/gpt-6.2-sol",
+        "openai/gpt-6-astra",
+        "openai/gpt-6.1-sol",
+        "openai/gpt-6.1-terra",
+        "openai/gpt-6-luna",
+        "anthropic/claude-fable-5.2",
+        "anthropic/claude-fable-5.1",
+        "anthropic/claude-opus-5.5",
+        "anthropic/claude-sonnet-5.5",
+        "anthropic/claude-haiku-5.5",
+        "google/gemini-4-neon"
+      ],
+      "thinking_api": "openrouter",
+      "auth": "api_key",
+      "note": ""
+    },
+    {
+      "id": "ollama",
+      "name": "Ollama（本地）",
+      "endpoint": "http://127.0.0.1:11434/v1/chat/completions",
+      "models": [],
+      "thinking_api": "auto",
+      "auth": "api_key",
+      "note": ""
+    },
+    {
+      "id": "lmstudio",
+      "name": "LM Studio（本地）",
+      "endpoint": "http://127.0.0.1:1234/v1/chat/completions",
+      "models": [],
+      "thinking_api": "auto",
+      "auth": "api_key",
+      "note": ""
+    },
+    {
+      "id": "azure",
+      "name": "Microsoft Azure OpenAI",
+      "endpoint": "https://YOUR-RESOURCE.openai.azure.com/openai/deployments/YOUR-DEPLOYMENT/chat/completions?api-version=2024-10-21",
+      "models": [],
+      "thinking_api": "openai",
+      "auth": "custom",
+      "note": "需把资源名/部署名填入地址；鉴权用 api-key 头时请在配置里设置密钥并添加请求头"
+    },
+    {
+      "id": "groq",
+      "name": "Groq",
+      "endpoint": "https://api.groq.com/openai/v1/chat/completions",
+      "models": [
+        "openai/gpt-oss-120b",
+        "openai/gpt-oss-20b"
+      ],
+      "thinking_api": "openai",
+      "auth": "api_key",
+      "note": ""
+    },
+    {
+      "id": "xai",
+      "name": "xAI (Grok)",
+      "endpoint": "https://api.x.ai/v1/chat/completions",
+      "models": [
+        "grok-4.7",
+        "grok-4.6",
+        "grok-4.3",
+        "grok-4-1-fast",
+        "grok-4-fast",
+        "grok-4",
+        "grok-build-0.1"
+      ],
+      "thinking_api": "openai",
+      "auth": "api_key",
+      "note": ""
+    },
+    {
+      "id": "mistral",
+      "name": "Mistral AI",
+      "endpoint": "https://api.mistral.ai/v1/chat/completions",
+      "models": [
+        "mistral-large-4",
+        "mistral-medium-3-5",
+        "mistral-small-2603",
+        "mistral-large-2512",
+        "codestral-latest"
+      ],
+      "thinking_api": "openai",
+      "auth": "api_key",
+      "note": ""
+    },
+    {
+      "id": "perplexity",
+      "name": "Perplexity",
+      "endpoint": "https://api.perplexity.ai/chat/completions",
+      "models": [
+        "sonar",
+        "sonar-pro",
+        "sonar-reasoning-pro",
+        "sonar-deep-research"
+      ],
+      "thinking_api": "openai",
+      "auth": "api_key",
+      "note": ""
+    },
+    {
+      "id": "volcengine",
+      "name": "火山引擎 / 豆包（VolcEngine Ark）",
+      "endpoint": "https://ark.cn-beijing.volces.com/api/v3/chat/completions",
+      "models": [
+        "doubao-seed-2-1-pro-260628",
+        "doubao-seed-evolving",
+        "deepseek-v3-250324",
+        "deepseek-r1-250528",
+        "doubao-1-5-thinking-pro-250415",
+        "doubao-1.5-vision-pro-250328"
+      ],
+      "thinking_api": "openai",
+      "auth": "api_key",
+      "note": ""
+    },
+    {
+      "id": "glm",
+      "name": "智谱 GLM（BigModel）",
+      "endpoint": "https://open.bigmodel.cn/api/paas/v4/chat/completions",
+      "models": [
+        "glm-5.4",
+        "glm-5.3",
+        "glm-5.3-flash",
+        "glm-5.3-flashx",
+        "glm-5.2",
+        "glm-5.1",
+        "glm-5",
+        "glm-5v-turbo",
+        "glm-4.7",
+        "glm-4.7-flash",
+        "glm-4.5",
+        "glm-4.5-air"
+      ],
+      "thinking_api": "openai",
+      "auth": "api_key",
+      "note": ""
+    },
+    {
+      "id": "glm-coding",
+      "name": "智谱 GLM Coding Plan",
+      "endpoint": "https://open.bigmodel.cn/api/coding/paas/v4/chat/completions",
+      "models": [
+        "glm-5.4",
+        "glm-5.3",
+        "glm-5.3-flash",
+        "glm-5-turbo",
+        "glm-4.7"
+      ],
+      "thinking_api": "openai",
+      "auth": "api_key",
+      "note": ""
+    },
+    {
+      "id": "tencent-hunyuan",
+      "name": "腾讯混元 Tencent Hunyuan",
+      "endpoint": "https://api.hunyuan.cloud.tencent.com/v1/chat/completions",
+      "models": [
+        "hunyuan-a13b",
+        "hunyuan-role-latest",
+        "hunyuan-translation"
+      ],
+      "thinking_api": "openai",
+      "auth": "api_key",
+      "note": ""
+    },
+    {
+      "id": "xiaomi-mimo",
+      "name": "小米 MiMo",
+      "endpoint": "https://api.xiaomimimo.com/v1/chat/completions",
+      "models": [
+        "mimo-v2.5-pro",
+        "mimo-v2.5"
+      ],
+      "thinking_api": "openai",
+      "auth": "api_key",
+      "note": ""
+    },
+    {
+      "id": "longcat",
+      "name": "美团 LongCat",
+      "endpoint": "https://api.longcat.chat/openai/v1/chat/completions",
+      "models": [
+        "LongCat-2.0"
+      ],
+      "thinking_api": "openai",
+      "auth": "api_key",
+      "note": ""
+    },
+    {
+      "id": "vercel-ai-gateway",
+      "name": "Vercel AI Gateway",
+      "endpoint": "https://ai-gateway.vercel.sh/v1/chat/completions",
+      "models": [
+        "openai/gpt-6.2-astra",
+        "openai/gpt-6.2-sol",
+        "openai/gpt-6-astra",
+        "openai/gpt-6.1-sol",
+        "openai/gpt-6.1-terra",
+        "openai/gpt-6-luna",
+        "anthropic/claude-fable-5.2",
+        "anthropic/claude-fable-5.1",
+        "anthropic/claude-opus-5.5",
+        "anthropic/claude-sonnet-5.5",
+        "anthropic/claude-haiku-5.5",
+        "google/gemini-4-neon"
+      ],
+      "thinking_api": "openai",
+      "auth": "api_key",
+      "note": ""
+    },
+    {
+      "id": "github-copilot",
+      "name": "GitHub Copilot",
+      "endpoint": "https://api.githubcopilot.com/chat/completions",
+      "models": [],
+      "thinking_api": "openai",
+      "auth": "oauth",
+      "note": "需 GitHub Copilot OAuth/Token；在这里填可用的 Copilot token，不能用普通 OpenAI key"
+    },
+    {
+      "id": "opencode-go",
+      "name": "OpenCode Go",
+      "endpoint": "https://opencode.ai/zen/go/v1/chat/completions",
+      "models": [
+        "grok-4.5",
+        "gpt-5.6-luna",
+        "muse-spark-1.2-contributor",
+        "glm-5.3",
+        "glm-5.2",
+        "glm-5.1",
+        "kimi-k3",
+        "kimi-k2.7-code",
+        "kimi-k2.6",
+        "mimo-v2.5",
+        "mimo-v2.5-pro",
+        "deepseek-v4-pro"
+      ],
+      "thinking_api": "openai",
+      "auth": "oauth",
+      "note": "OpenCode Go 需其账号 API key/OAuth，接口地址以官方当前文档为准"
+    },
+    {
+      "id": "opencode-zen",
+      "name": "OpenCode Zen",
+      "endpoint": "https://opencode.ai/zen/v1/chat/completions",
+      "models": [
+        "gpt-5.6-sol",
+        "gpt-5.6-terra",
+        "gpt-5.6-luna",
+        "gpt-5.5",
+        "gpt-5.5-pro",
+        "gpt-5.4",
+        "gpt-5.4-pro",
+        "gpt-5.4-mini",
+        "gpt-5.4-nano",
+        "gpt-5.3-codex-spark",
+        "gpt-5.3-codex",
+        "gpt-5.2"
+      ],
+      "thinking_api": "openai",
+      "auth": "oauth",
+      "note": "OpenCode Zen 需其账号 API key/OAuth，接口地址以官方当前文档为准"
+    },
+    {
+      "id": "bedrock",
+      "name": "AWS Bedrock（OpenAI 兼容端点需自建）",
+      "endpoint": "https://bedrock-runtime.us-east-1.amazonaws.com/openai/v1/chat/completions",
+      "models": [
+        "us.anthropic.claude-opus-5",
+        "us.anthropic.claude-sonnet-5",
+        "us.anthropic.claude-sonnet-4-5-20250929-v1:0",
+        "us.anthropic.claude-haiku-4-5-20251001-v1:0",
+        "us.amazon.nova-2-lite-v1:0",
+        "us.amazon.nova-pro-v1:0",
+        "us.amazon.nova-lite-v1:0"
+      ],
+      "thinking_api": "openai",
+      "auth": "aws",
+      "note": "Bedrock 需 AWS SigV4 或 OpenAI 兼容网关，本应用仅支持在这里填网关地址和 Bearer key"
+    },
+    {
+      "id": "openai-responses",
+      "name": "OpenAI Responses（仅当网关兼容 Chat Completions 时）",
+      "endpoint": "https://api.openai.com/v1/chat/completions",
+      "models": [
+        "gpt-6.2-astra",
+        "gpt-6.2-sol",
+        "gpt-6-astra",
+        "gpt-6.1-sol",
+        "gpt-6.1-terra",
+        "gpt-6-luna",
+        "gpt-5.6-sol",
+        "gpt-5.6-terra",
+        "gpt-5.6-luna",
+        "gpt-5.4",
+        "gpt-5.4-mini",
+        "gpt-5.4-nano"
+      ],
+      "thinking_api": "openai",
+      "auth": "oauth",
+      "note": "DSH 的 Responses 原生协议需专属请求格式；这里按 OpenAI Chat Completions 兼容方式，模型需支持该端点"
+    },
+    {
+      "id": "chatboxai",
+      "name": "Chatbox AI",
+      "endpoint": "https://chatboxai.app/api/v1/chat/completions",
+      "models": [],
+      "thinking_api": "none",
+      "auth": "oauth",
+      "note": "Chatbox AI 为专有 OAuth/订阅接口，需按其客户端协议接入；仅收录厂商预设数据"
+    },
+    {
+      "id": "openai-codex",
+      "name": "OpenAI Codex（ChatGPT OAuth）",
+      "endpoint": "https://chatgpt.com/backend-api/chat/completions",
+      "models": [],
+      "thinking_api": "openai",
+      "auth": "oauth",
+      "note": "需 ChatGPT OAuth，本应用仅支持粘贴可用 token 并确认端点；仅收录厂商预设数据"
+    },
+    {
+      "id": "google-vertex",
+      "name": "Google Vertex AI",
+      "endpoint": "https://us-central1-aiplatform.googleapis.com/v1/projects/YOUR_PROJECT/locations/us-central1/endpoints/openapi/chat/completions",
+      "models": [],
+      "thinking_api": "openai",
+      "auth": "oauth",
+      "note": "需 GCP 项目与 OAuth access token；OpenAI 兼容端点需 Vertex AI OpenAI 兼容入口"
+    },
+    {
+      "id": "ant-ling",
+      "name": "Ant Ling（蚂蚁百灵）",
+      "endpoint": "https://api.ant-ling.com/v1/chat/completions",
+      "models": [
+        "Ling-1T"
+      ],
+      "thinking_api": "openai",
+      "auth": "api_key",
+      "note": ""
+    },
+    {
+      "id": "baseten",
+      "name": "Baseten",
+      "endpoint": "https://inference.baseten.co/v1/chat/completions",
+      "models": [
+        "deepseek-ai/DeepSeek-R1-0528"
+      ],
+      "thinking_api": "openai",
+      "auth": "api_key",
+      "note": ""
+    },
+    {
+      "id": "cerebras",
+      "name": "Cerebras Inference",
+      "endpoint": "https://api.cerebras.ai/v1/chat/completions",
+      "models": [
+        "gpt-oss-120b",
+        "llama-3.3-70b"
+      ],
+      "thinking_api": "openai",
+      "auth": "api_key",
+      "note": ""
+    },
+    {
+      "id": "fireworks",
+      "name": "Fireworks AI",
+      "endpoint": "https://api.fireworks.ai/inference/v1/chat/completions",
+      "models": [
+        "accounts/fireworks/models/deepseek-v3p1"
+      ],
+      "thinking_api": "openai",
+      "auth": "api_key",
+      "note": ""
+    },
+    {
+      "id": "huggingface",
+      "name": "Hugging Face Router",
+      "endpoint": "https://router.huggingface.co/v1/chat/completions",
+      "models": [
+        "deepseek-ai/DeepSeek-R1"
+      ],
+      "thinking_api": "openai",
+      "auth": "api_key",
+      "note": ""
+    },
+    {
+      "id": "kimi-coding",
+      "name": "Kimi Coding（月之暗面）",
+      "endpoint": "https://api.kimi.com/coding/v1/chat/completions",
+      "models": [
+        "kimi-for-coding"
+      ],
+      "thinking_api": "openai",
+      "auth": "api_key",
+      "note": ""
+    },
+    {
+      "id": "meta",
+      "name": "Meta AI",
+      "endpoint": "https://api.meta.ai/v1/chat/completions",
+      "models": [
+        "muse-spark-1.2-contributor"
+      ],
+      "thinking_api": "openai",
+      "auth": "api_key",
+      "note": ""
+    },
+    {
+      "id": "nvidia",
+      "name": "NVIDIA NIM",
+      "endpoint": "https://integrate.api.nvidia.com/v1/chat/completions",
+      "models": [
+        "deepseek-ai/deepseek-r1"
+      ],
+      "thinking_api": "openai",
+      "auth": "api_key",
+      "note": ""
+    },
+    {
+      "id": "radius",
+      "name": "Radius (pi.dev)",
+      "endpoint": "https://radius.pi.dev/v1/chat/completions",
+      "models": [],
+      "thinking_api": "openai",
+      "auth": "api_key",
+      "note": ""
+    },
+    {
+      "id": "together",
+      "name": "Together AI",
+      "endpoint": "https://api.together.ai/v1/chat/completions",
+      "models": [
+        "deepseek-ai/DeepSeek-R1"
+      ],
+      "thinking_api": "openai",
+      "auth": "api_key",
+      "note": ""
+    },
+    {
+      "id": "zai",
+      "name": "Z.ai（智谱国际）",
+      "endpoint": "https://api.z.ai/api/coding/paas/v4/chat/completions",
+      "models": [
+        "glm-5.4",
+        "glm-5.3",
+        "glm-5.3-flash",
+        "glm-5.3-flashx",
+        "glm-5.2",
+        "glm-5.1",
+        "glm-5",
+        "glm-5v-turbo",
+        "glm-4.7",
+        "glm-4.7-flash",
+        "glm-4.5",
+        "glm-4.5-air"
+      ],
+      "thinking_api": "openai",
+      "auth": "api_key",
+      "note": ""
+    },
+    {
+      "id": "zai-coding-cn",
+      "name": "Z.ai Coding CN（智谱）",
+      "endpoint": "https://open.bigmodel.cn/api/coding/paas/v4/chat/completions",
+      "models": [
+        "glm-5.4",
+        "glm-5.3",
+        "glm-5.3-flash",
+        "glm-5.3-flashx",
+        "glm-5.2",
+        "glm-5.1",
+        "glm-5",
+        "glm-5v-turbo",
+        "glm-4.7",
+        "glm-4.7-flash",
+        "glm-4.5",
+        "glm-4.5-air"
+      ],
+      "thinking_api": "openai",
+      "auth": "api_key",
+      "note": ""
+    },
+    {
+      "id": "qwen-token-plan",
+      "name": "Qwen Token Plan（国际）",
+      "endpoint": "https://token-plan.maas.qwencloudapi.com/compatible-mode/v1/chat/completions",
+      "models": [
+        "qwen4-max",
+        "qwen3.8-max",
+        "qwen3.8-flash",
+        "qwen3.7-max",
+        "qwen3.7-plus",
+        "qwen3.6-plus",
+        "qwen3.6-flash",
+        "qwen3-coder-plus",
+        "qwen3-vl-plus",
+        "qwen3-rerank",
+        "qwen3.7-text-rerank",
+        "qwen3-vl-rerank"
+      ],
+      "thinking_api": "qwen",
+      "auth": "api_key",
+      "note": ""
+    },
+    {
+      "id": "qwen-token-plan-cn",
+      "name": "Qwen Token Plan（国内）",
+      "endpoint": "https://token-plan.maas.qianwenaiapi.com/compatible-mode/v1/chat/completions",
+      "models": [
+        "qwen4-max",
+        "qwen3.8-max",
+        "qwen3.8-flash",
+        "qwen3.7-max",
+        "qwen3.7-plus",
+        "qwen3.6-plus",
+        "qwen3.6-flash",
+        "qwen3-coder-plus",
+        "qwen3-vl-plus",
+        "qwen3-rerank",
+        "qwen3.7-text-rerank",
+        "qwen3-vl-rerank"
+      ],
+      "thinking_api": "qwen",
+      "auth": "api_key",
+      "note": ""
+    },
+    {
+      "id": "qwen-token-plan-individual",
+      "name": "Qwen Token Plan 个人（国际）",
+      "endpoint": "https://token-plan.maas.qwencloudapi.com/compatible-mode/v1/chat/completions",
+      "models": [
+        "qwen4-max",
+        "qwen3.8-max",
+        "qwen3.8-flash",
+        "qwen3.7-max",
+        "qwen3.7-plus",
+        "qwen3.6-plus",
+        "qwen3.6-flash",
+        "qwen3-coder-plus",
+        "qwen3-vl-plus",
+        "qwen3-rerank",
+        "qwen3.7-text-rerank",
+        "qwen3-vl-rerank"
+      ],
+      "thinking_api": "qwen",
+      "auth": "api_key",
+      "note": ""
+    },
+    {
+      "id": "qwen-token-plan-individual-cn",
+      "name": "Qwen Token Plan 个人（国内）",
+      "endpoint": "https://token-plan.maas.qianwenaiapi.com/compatible-mode/v1/chat/completions",
+      "models": [
+        "qwen4-max",
+        "qwen3.8-max",
+        "qwen3.8-flash",
+        "qwen3.7-max",
+        "qwen3.7-plus",
+        "qwen3.6-plus",
+        "qwen3.6-flash",
+        "qwen3-coder-plus",
+        "qwen3-vl-plus",
+        "qwen3-rerank",
+        "qwen3.7-text-rerank",
+        "qwen3-vl-rerank"
+      ],
+      "thinking_api": "qwen",
+      "auth": "api_key",
+      "note": ""
+    },
+    {
+      "id": "xiaomi-token-plan-ams",
+      "name": "Xiaomi MiMo Token Plan（AMS）",
+      "endpoint": "https://token-plan-ams.xiaomimimo.com/v1/chat/completions",
+      "models": [
+        "mimo-v2.5-pro",
+        "mimo-v2.5"
+      ],
+      "thinking_api": "openai",
+      "auth": "api_key",
+      "note": ""
+    },
+    {
+      "id": "xiaomi-token-plan-cn",
+      "name": "Xiaomi MiMo Token Plan（CN）",
+      "endpoint": "https://token-plan-cn.xiaomimimo.com/v1/chat/completions",
+      "models": [
+        "mimo-v2.5-pro",
+        "mimo-v2.5"
+      ],
+      "thinking_api": "openai",
+      "auth": "api_key",
+      "note": ""
+    },
+    {
+      "id": "xiaomi-token-plan-sgp",
+      "name": "Xiaomi MiMo Token Plan（SGP）",
+      "endpoint": "https://token-plan-sgp.xiaomimimo.com/v1/chat/completions",
+      "models": [
+        "mimo-v2.5-pro",
+        "mimo-v2.5"
+      ],
+      "thinking_api": "openai",
+      "auth": "api_key",
+      "note": ""
+    },
+    {
+      "id": "google-ai-ultra",
+      "name": "Google AI Ultra",
+      "endpoint": "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
+      "models": [
+        "gemini-4-neon",
+        "gemini-4-carbon",
+        "gemini-4-argon",
+        "gemini-4-hydrogen",
+        "gemini-3.8-flash",
+        "gemini-3.7-flash",
+        "gemini-3.6-flash",
+        "gemini-3.5-flash",
+        "gemini-3.5-flash-lite",
+        "gemini-3.1-pro-preview",
+        "gemini-3.1-flash-lite",
+        "gemini-3-flash-preview"
+      ],
+      "thinking_api": "openai",
+      "auth": "oauth",
+      "note": "需 Google 账号 OAuth/对应 API 权限"
+    },
+    {
+      "id": "cloudflare-workers-ai",
+      "name": "Cloudflare Workers AI",
+      "endpoint": "https://api.cloudflare.com/client/v4/accounts/YOUR_ACCOUNT/ai/v1/chat/completions",
+      "models": [
+        "@cf/meta/llama-3.3-70b-instruct-fp8-fast"
+      ],
+      "thinking_api": "openai",
+      "auth": "api_key",
+      "note": "需云账号 ID 与 API Token；把 YOUR_ACCOUNT 换成账号 ID"
+    },
+    {
+      "id": "cloudflare-ai-gateway",
+      "name": "Cloudflare AI Gateway",
+      "endpoint": "https://gateway.ai.cloudflare.com/v1/YOUR_ACCOUNT/YOUR_GATEWAY/chat/completions",
+      "models": [],
+      "thinking_api": "openai",
+      "auth": "api_key",
+      "note": "需账号 ID、网关名与 Gateway Token"
+    },
+    {
+      "id": "typesafe",
+      "name": "TypeSafe",
+      "endpoint": "https://api.typesafe.ai/v1/chat/completions",
+      "models": [],
+      "thinking_api": "openai",
+      "auth": "api_key",
+      "note": "DSH 仅记录鉴权环境变量 TYPESAFE_API_KEY，端点以官方为准"
+    }
+  ]
+}

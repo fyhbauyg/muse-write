@@ -11,7 +11,9 @@ import android.os.Bundle
 import android.provider.Settings
 import android.view.Gravity
 import android.view.View
+import android.widget.EditText
 import android.widget.LinearLayout
+import android.widget.Switch
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
@@ -193,9 +195,53 @@ class MainActivity : Activity() {
         val hint = UiKit.label(this, "点地址打开 GitHub；长按复制链接。\n点「检查更新」发现新版本只提示，点「立即更新」自动下载安装。", 12f, UiKit.SUB)
         hint.setPadding(0, UiKit.dp(this, 8f), 0, 0)
         col.addView(hint)
+
+        // 日志相关功能统一放在「关于」里（设置页不再有日志区）
+        val sep = View(this); sep.setBackgroundColor(UiKit.STROKE)
+        val sepLp = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 1)
+        sepLp.topMargin = UiKit.dp(this, 16f); sepLp.bottomMargin = UiKit.dp(this, 12f)
+        col.addView(sep, sepLp)
+        val logTitle = UiKit.label(this, "日志", 16f, UiKit.INK)
+        col.addView(logTitle)
+        val logCfg = MwConfigStore.load(this)
+        val logEnabled = Switch(this).apply { text = "启用日志 log_enabled"; textSize = 14f; isChecked = logCfg.bool("log_enabled") }
+        col.addView(logEnabled)
+        val levelRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(0, UiKit.dp(this@MainActivity, 8f), 0, 0) }
+        levelRow.addView(UiKit.label(this, "日志级别 log_level", 13f, UiKit.SUB), LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        val levels = listOf("error", "warn", "info", "debug")
+        val levelSp = android.widget.Spinner(this).apply { adapter = android.widget.ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_item, levels).also { it.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item) }; setSelection(levels.indexOf(logCfg.str("log_level")).coerceAtLeast(0)) }
+        levelRow.addView(levelSp)
+        col.addView(levelRow)
+        val daysRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(0, UiKit.dp(this@MainActivity, 8f), 0, 0) }
+        daysRow.addView(UiKit.label(this, "保留天数 log_keep_days（1–90）", 13f, UiKit.SUB), LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        val daysInput = EditText(this).apply { inputType = android.text.InputType.TYPE_CLASS_NUMBER; setText(com.congge.musewrite.core.MwConfigStore.load(this@MainActivity).int("log_keep_days").toString()); textSize = 14f; gravity = Gravity.END; setPadding(UiKit.dp(this@MainActivity, 4f), 0, UiKit.dp(this@MainActivity, 4f), 0) }
+        daysRow.addView(daysInput, LinearLayout.LayoutParams(UiKit.dp(this, 84f), LinearLayout.LayoutParams.WRAP_CONTENT))
+        col.addView(daysRow)
+        val logContext = Switch(this).apply { text = "记录上文片段 log_context（默认关）"; textSize = 14f; isChecked = logCfg.bool("log_context") }
+        col.addView(logContext)
+        val logBtns = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, UiKit.dp(this@MainActivity, 10f), 0, 0) }
+        logBtns.addView(UiKit.button(this, "保存日志设置", true) {
+            val next = MwConfigStore.load(this@MainActivity)
+            val keep = (daysInput.text?.toString()?.trim()?.toIntOrNull() ?: 7).coerceIn(1, 90)
+            next.put("log_enabled", logEnabled.isChecked)
+            next.put("log_level", levels[levelSp.selectedItemPosition.coerceIn(0, levels.size - 1)])
+            next.put("log_keep_days", keep)
+            next.put("log_context", logContext.isChecked)
+            MwConfigStore.save(this@MainActivity, next)
+            cfg = next
+            daysInput.setText(keep.toString())
+            toast("日志设置已保存")
+        })
+        logBtns.addView(UiKit.spacer(this, 8f))
+        logBtns.addView(UiKit.button(this, "查看日志 / 导出", false) { showLogs() })
+        col.addView(logBtns)
+        val logHint = UiKit.label(this, "日志按版本隔离，只含当前版本活动日志；点查看日志可预览并导出到你自己选的位置。", 12f, UiKit.SUB)
+        logHint.setPadding(0, UiKit.dp(this, 8f), 0, 0)
+        col.addView(logHint)
+        val aboutScroll = ScrollView(this).apply { addView(col) }
         android.app.AlertDialog.Builder(this)
             .setTitle("关于")
-            .setView(col)
+            .setView(aboutScroll)
             .setPositiveButton("检查更新") { _, _ -> checkUpdateFromAbout() }
             .setNegativeButton("关闭", null)
             .show()

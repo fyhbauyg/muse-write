@@ -69,6 +69,10 @@ class SettingsActivity : Activity() {
         "notif_action_settings" to true,
     )
 
+    private var vendors: List<com.congge.musewrite.core.VendorPreset> = emptyList()
+    private var bindingValues = false
+    private var vendorReady = false
+
     private lateinit var styleValues: List<String>
     private lateinit var styleLabels: List<String>
     private var privStatus: TextView? = null
@@ -79,9 +83,11 @@ class SettingsActivity : Activity() {
         val pack = PromptPack.load(this)
         styleValues = pack.styleNames()
         styleLabels = styleValues.map { pack.styleLabel(it) }
+        vendors = com.congge.musewrite.core.VendorPresets.load(this)
         setContentView(buildUi())
         bindValues()
         bindUiChecks()
+        window.decorView.post { vendorReady = true }
         // 启动即自动探测/申请 Shizuku（与 root 自动探测一致），无需用户找探测按钮
         runCatching { probeBridge() }
     }
@@ -119,6 +125,16 @@ class SettingsActivity : Activity() {
 
         // 连接
         root.addView(section("连接"))
+        // 厂商预设：数据来自 Chatbox 与 DSH 的厂商目录（assets/vendors.json）
+        val vendorSp = spinnerField(root, "vendor_preset", "厂商预设 vendor_preset（Chatbox / DSH 收录，共 ${vendors.size} 项）", vendors.map { it.id }, vendors.map { it.name })
+        vendorSp.onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: android.widget.AdapterView<*>?, view: View?, position: Int, id: Long) {
+                if (bindingValues || !vendorReady) return
+                applyVendorPreset(position)
+            }
+            override fun onNothingSelected(parent: android.widget.AdapterView<*>?) = Unit
+        }
+        root.addView(UiKit.label(this, "选中厂商会自动填入接口地址、默认模型、思考参数格式；之后仍可手动改。思考强度保持你当前选择（默认关闭）。", 12f, UiKit.SUB))
         editField(root, "endpoint", "接口地址 endpoint", "http://127.0.0.1:8080/v1/chat/completions", false)
         val modelRow = LinearLayout(this)
         modelRow.orientation = LinearLayout.HORIZONTAL
@@ -132,6 +148,12 @@ class SettingsActivity : Activity() {
         editField(root, "api_key", "密钥 api_key", "留空表示不用", false, password = true)
         switchField(root, "allow_insecure_http", "允许明文 http:// 连接（不只是本机）")
         root.addView(UiKit.label(this, "说明：默认只放行 127.0.0.1 这类本机地址；模型服务在局域网其它机器上（例如 192.168.x.x）时需要打开这一项。", 12f, UiKit.SUB))
+        // 测试连接属于连接配置，放在「连接」区
+        val connTestRow = LinearLayout(this)
+        connTestRow.orientation = LinearLayout.HORIZONTAL
+        connTestRow.setPadding(0, UiKit.dp(this, 8f), 0, 0)
+        connTestRow.addView(UiKit.button(this, "测试连接", false) { testConnection() })
+        root.addView(connTestRow)
 
         // 生成
         root.addView(section("生成"))
@@ -166,14 +188,6 @@ class SettingsActivity : Activity() {
                 startActivityForResult(intent, REQ_STYLE)
             }.onFailure { toast("打不开文件选择器：" + (it.message ?: "")) }
         })
-        autoStyle.addView(UiKit.spacer(this, 8f))
-        autoStyle.addView(UiKit.button(this, "恢复默认风格", false) {
-            cfg = MwConfigStore.load(this)
-            cfg.put("style_preset", "default")
-            MwConfigStore.save(this, cfg)
-            bindValues()
-            toast("风格已恢复为「默认」")
-        })
         root.addView(autoStyle)
         root.addView(UiKit.label(this, "选一篇你自己写的小说/片段：支持 txt / md / .docx（Word 另存为 docx 即可；老的 .doc 请先另存）。", 12f, UiKit.SUB))
         editField(root, "system_extra", "个人偏好 system_extra（≤200 字，中文）", "例如：句子再冷一点", false)
@@ -202,21 +216,11 @@ class SettingsActivity : Activity() {
         checkField(root, "ui_island_enabled", "灵动岛（顶部胶囊）")
         checkField(root, "notification_enabled", "通知栏（常驻通知与快捷按钮）")
 
-        // 日志
-        root.addView(section("日志"))
-        switchField(root, "log_enabled", "启用日志 log_enabled")
-        spinnerField(root, "log_level", "日志级别 log_level",
-            listOf("error", "warn", "info", "debug"), listOf("error", "warn", "info", "debug"))
-        seekField(root, "log_keep_days", "保留天数 log_keep_days", 1, 90, 1f, "%.0f")
-        switchField(root, "log_context", "记录上文片段 log_context（默认关）")
-
         // 底部按钮
         val save = LinearLayout(this)
         save.orientation = LinearLayout.HORIZONTAL
         save.setPadding(0, UiKit.dp(this, 18f), 0, 0)
         save.addView(UiKit.button(this, "保存", true) { saveAndExit() })
-        save.addView(UiKit.spacer(this, 8f))
-        save.addView(UiKit.button(this, "测试连接", false) { testConnection() })
         save.addView(UiKit.spacer(this, 8f))
         save.addView(UiKit.button(this, "恢复默认", false) { resetToDefault() })
         root.addView(save)
@@ -228,13 +232,6 @@ class SettingsActivity : Activity() {
         io.addView(UiKit.spacer(this, 8f))
         io.addView(UiKit.button(this, "导入配置", false) { importConfig() })
         root.addView(io)
-
-        root.addView(section("日志"))
-        val logRow = LinearLayout(this)
-        logRow.orientation = LinearLayout.HORIZONTAL
-        logRow.addView(UiKit.button(this, "查看日志", false) { showLogsDialog() })
-        root.addView(logRow)
-        root.addView(UiKit.label(this, "点开后可在弹窗里导出，导出位置由你自己选。", 12f, UiKit.SUB))
 
         root.addView(section("续写取材"))
         spinnerField(
@@ -372,7 +369,7 @@ class SettingsActivity : Activity() {
         switches[key] = s
     }
 
-    private fun spinnerField(parent: LinearLayout, key: String, label: String, values: List<String>, labels: List<String>) {
+    private fun spinnerField(parent: LinearLayout, key: String, label: String, values: List<String>, labels: List<String>): Spinner {
         val cap = UiKit.label(this, label, 12f, UiKit.SUB)
         cap.setPadding(0, UiKit.dp(this, 10f), 0, 0)
         parent.addView(cap)
@@ -386,6 +383,19 @@ class SettingsActivity : Activity() {
         sp.layoutParams = lp
         parent.addView(sp)
         spinners[key] = sp
+        return sp
+    }
+
+    private fun applyVendorPreset(position: Int) {
+        val v = vendors.getOrNull(position) ?: return
+        if (v.id == "custom") return
+        if (v.endpoint.isNotBlank()) edits["endpoint"]?.setText(v.endpoint)
+        if (v.models.isNotEmpty()) edits["model"]?.setText(v.models.first())
+        val idx = com.congge.musewrite.core.Thinking.APIS.indexOf(v.thinkingApi)
+        if (idx >= 0) spinners["thinking_api"]?.setSelection(idx)
+        var msg = "已选厂商：" + v.name + "；已填入接口地址 / 默认模型 / 思考参数格式，点「保存」生效。"
+        if (v.auth != "api_key" || v.note.isNotBlank()) msg += " " + v.note
+        toast(msg)
     }
 
     private fun seekField(parent: LinearLayout, key: String, label: String, min: Int, max: Int, scale: Float, fmt: String) {
@@ -395,8 +405,15 @@ class SettingsActivity : Activity() {
         row.setPadding(0, UiKit.dp(this, 10f), 0, 0)
         val cap = UiKit.label(this, label, 12f, UiKit.SUB)
         row.addView(cap, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-        val value = UiKit.label(this, "", 13f, UiKit.ACCENT)
-        row.addView(value)
+        // 数值输入框：和滑块双向同步，可直接键入精确数值；范围仍限制在 min..max
+        val input = EditText(this)
+        input.inputType = if (fmt.contains(".")) (InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL) else InputType.TYPE_CLASS_NUMBER
+        input.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+        input.setTextColor(UiKit.ACCENT)
+        input.gravity = Gravity.END or Gravity.CENTER_VERTICAL
+        input.setPadding(UiKit.dp(this, 4f), 0, UiKit.dp(this, 4f), 0)
+        input.imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_DONE
+        row.addView(input, LinearLayout.LayoutParams(UiKit.dp(this, 86f), LinearLayout.LayoutParams.WRAP_CONTENT))
         parent.addView(row)
         val bar = SeekBar(this)
         bar.max = max - min
@@ -404,21 +421,34 @@ class SettingsActivity : Activity() {
         val lp = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
         bar.layoutParams = lp
         parent.addView(bar)
-        val tag = "seek:" + key
-        bars[key] = bar to value
+        bars[key] = bar to input
+
+        fun render(rawScaled: Int) {
+            val clamped = rawScaled.coerceIn(min, max)
+            input.setText(String.format(java.util.Locale.US, fmt, clamped.toFloat() / scale))
+        }
+        fun commitInput() {
+            val typed = input.text?.toString()?.trim()?.toDoubleOrNull()
+            if (typed == null) { render(min + bar.progress); return }
+            val scaled = (typed * scale).coerceIn(min.toDouble(), max.toDouble()).toInt()
+            val p = (scaled - min).coerceIn(0, max - min)
+            if (bar.progress != p) bar.progress = p else render(scaled)
+            input.setSelection(input.text?.length ?: 0)
+        }
         bar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
-                val raw = (min + progress).toFloat() / scale
-                value.text = String.format(java.util.Locale.US, fmt, raw)
+                val scaled = min + progress
+                if (!input.hasFocus()) render(scaled)
+                else if (fromUser) render(scaled)
             }
-
             override fun onStartTrackingTouch(seekBar: SeekBar?) = Unit
             override fun onStopTrackingTouch(seekBar: SeekBar?) = Unit
         })
-        value.tag = tag
+        input.setOnFocusChangeListener { _, hasFocus -> if (!hasFocus) commitInput() }
+        input.setOnEditorActionListener { _, _, _ -> commitInput(); input.clearFocus(); true }
     }
 
-    private val bars = LinkedHashMap<String, Pair<SeekBar, TextView>>()
+    private val bars = LinkedHashMap<String, Pair<SeekBar, EditText>>()
 
     private fun bindValues() {
         cfg = MwConfigStore.load(this)
@@ -428,20 +458,26 @@ class SettingsActivity : Activity() {
         for ((key, s) in switches) {
             s.isChecked = cfg.bool(key)
         }
-        for ((key, sp) in spinners) {
-            val values = (sp.tag as? List<*>)?.map { it.toString() } ?: emptyList()
-            val idx = values.indexOf(cfg.str(key)).let { if (it < 0) 0 else it }
-            sp.setSelection(idx)
-        }
-        for ((key, pair) in bars) {
-            val bar = pair.first
-            val valueView = pair.second
-            val min = (bar.tag as IntArray)[0]
-            val max = (bar.tag as IntArray)[1]
-            val scale = if (key == "temperature" || key == "top_p") 100f else 1f
-            val current = if (key == "temperature" || key == "top_p") cfg.float(key) else cfg.int(key).toFloat()
-            bar.progress = (current * scale).toInt().coerceIn(min, max) - min
-        }
+        bindingValues = true
+        try {
+            for ((key, sp) in spinners) {
+                val values = (sp.tag as List<*>)?.map { it.toString() } ?: emptyList()
+                val idx = values.indexOf(cfg.str(key)).let { if (it < 0) 0 else it }
+                sp.setSelection(idx)
+            }
+            for ((key, pair) in bars) {
+                val bar = pair.first
+                val input = pair.second
+                val min = (bar.tag as IntArray)[0]
+                val max = (bar.tag as IntArray)[1]
+                val scale = if (key == "temperature" || key == "top_p") 100f else 1f
+                val current = if (key == "temperature" || key == "top_p") cfg.float(key) else cfg.int(key).toFloat()
+                val scaled = (current * scale).toInt().coerceIn(min, max)
+                bar.progress = scaled - min
+                val fmt = if (key == "temperature" || key == "top_p") "%.2f" else "%.0f"
+                input.setText(String.format(java.util.Locale.US, fmt, current))
+            }
+        } finally { bindingValues = false }
     }
 
     private fun collect(cfg: MwConfig) {
@@ -454,10 +490,17 @@ class SettingsActivity : Activity() {
         }
         for ((key, pair) in bars) {
             val bar = pair.first
+            val input = pair.second
             val min = (bar.tag as IntArray)[0]
+            val max = (bar.tag as IntArray)[1]
             val scale = if (key == "temperature" || key == "top_p") 100f else 1f
-            val raw = (min + bar.progress).toFloat()
-            if (key == "temperature" || key == "top_p") cfg.put(key, raw / scale) else cfg.put(key, raw.toInt())
+            // 优先采用输入框里的精确数值（滑块只作快捷拖动），并夹到允许范围
+            val scaled = input.text?.toString()?.trim()?.toDoubleOrNull()?.let { typed ->
+                (typed * scale).coerceIn(min.toDouble(), max.toDouble()).toInt()
+            }
+                ?: if (key == "temperature" || key == "top_p") cfg.float(key).times(scale).toInt() else cfg.int(key)
+            val s = scaled.coerceIn(min, max)
+            if (key == "temperature" || key == "top_p") cfg.put(key, s.toFloat() / scale) else cfg.put(key, s)
         }
         cfg.put("candidate_count", 3)
         cfg.put("schema_version", 1)

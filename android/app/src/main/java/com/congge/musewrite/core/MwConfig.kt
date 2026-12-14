@@ -47,6 +47,7 @@ class MwConfig(val values: MutableMap<String, Any> = LinkedHashMap()) {
             "schema_version" to 1,
             "endpoint" to "http://127.0.0.1:8080/v1/chat/completions",
             "model" to "Qwen3.5",
+            "vendor_preset" to "custom",
             "api_key" to "",
             "api_key_source" to "config",
             "api_key_env" to "MUSEWRITE_API_KEY",
