@@ -56,9 +56,10 @@ import webbrowser
 import uuid
 from datetime import datetime
 
+REPO_URL = "https://github.com/fyhbauyg/muse-write"
 APP_NAME = "灵感续"
 APP_ID = "MuseWrite"
-VERSION = "1.0.39"
+VERSION = "1.0.40"
 CONTRACT_VERSION = 1
 CANDIDATE_COUNT = 3
 USER_AGENT = "MuseWrite/1.0 (pc)"
@@ -2061,7 +2062,7 @@ class Overlay:
 
 FIELD_TABS = [
     ("连接", [
-        ("endpoint", "接口地址", "str", "完整的 /v1/chat/completions；8080=不思考，8081=思考"),
+        ("endpoint", "接口地址", "str", "完整的 /v1/chat/completions 地址"),
         ("model", "模型名", "model", "从 /v1/models 拉取；取不到可直接手填"),
         ("api_key", "密钥", "secret", "填了就用，留空就不发 Authorization；日志里一律打码"),
         ("request_extra_headers", "追加请求头", "headers", "每行一个：键 = 值；键名不能是 Authorization / Content-Type"),
@@ -2157,6 +2158,13 @@ class SettingsDialog:
         ttk.Button(bar, text="打开配置目录", command=self.open_config_dir).pack(side="left", padx=(8, 0))
         ttk.Button(bar, text="保存", command=self.save).pack(side="right")
         ttk.Button(bar, text="取消", command=self.close).pack(side="right", padx=(0, 8))
+        link = ttk.Label(self.win, text="项目主页 / 更新日志：" + REPO_URL,
+                         foreground="#1d4ed8", cursor="hand2")
+        link.pack(fill="x", padx=12, pady=(0, 2))
+        link.bind("<Button-1>", lambda e: webbrowser.open(REPO_URL))
+        ver = ttk.Label(self.win, text="当前版本 v" + VERSION + "　（点上面的地址可打开浏览器；不会自动安装更新）",
+                        foreground="#6b7280")
+        ver.pack(fill="x", padx=12, pady=(0, 4))
         self.status = ttk.Label(self.win, text="配置保存在：" + app.config_file, foreground="#6b7280")
         self.status.pack(fill="x", padx=12, pady=(0, 8))
 
@@ -2413,6 +2421,158 @@ class SettingsDialog:
 # 主程序
 # ============================================================================
 
+# ============================================================================
+# 托盘图标（Win32 Shell_NotifyIcon，无第三方依赖）
+# ============================================================================
+class TrayIcon:
+    WM_TRAY = 0x0400 + 21
+    ID = 1
+    MENU_GENERATE, MENU_SETTINGS, MENU_REPO, MENU_QUIT = 1001, 1002, 1003, 1004
+
+    def __init__(self, app):
+        self.app = app
+        self.hwnd = None
+        self._thread = None
+        self._wndproc = None
+
+    def start(self):
+        if not IS_WIN:
+            return
+        self._thread = threading.Thread(target=self._run, name="mw-tray", daemon=True)
+        self._thread.start()
+
+    def stop(self):
+        try:
+            if self.hwnd:
+                nid = self._nid()
+                ctypes.windll.shell32.Shell_NotifyIconW(2, ctypes.byref(nid))
+                ctypes.windll.user32.PostMessageW(self.hwnd, 0x0010, 0, 0)
+        except Exception:
+            pass
+
+    def _notify_struct(self):
+        class NOTIFYICONDATAW(ctypes.Structure):
+            _fields_ = [
+                ("cbSize", wintypes.DWORD),
+                ("hWnd", wintypes.HWND),
+                ("uID", wintypes.UINT),
+                ("uFlags", wintypes.UINT),
+                ("uCallbackMessage", wintypes.UINT),
+                ("hIcon", wintypes.HICON),
+                ("szTip", wintypes.WCHAR * 128),
+                ("dwState", wintypes.DWORD),
+                ("dwStateMask", wintypes.DWORD),
+                ("szInfo", wintypes.WCHAR * 256),
+                ("uVersion", wintypes.UINT),
+                ("szInfoTitle", wintypes.WCHAR * 64),
+                ("dwInfoFlags", wintypes.DWORD),
+            ]
+        return NOTIFYICONDATAW
+
+    def _nid(self):
+        cls = self._notify_struct()
+        nid = cls()
+        nid.cbSize = ctypes.sizeof(cls)
+        nid.hWnd = self.hwnd
+        nid.uID = self.ID
+        nid.uFlags = 0x1 | 0x2 | 0x4
+        nid.uCallbackMessage = self.WM_TRAY
+        nid.hIcon = self._icon()
+        nid.szTip = "灵感续 MuseWrite v" + VERSION
+        return nid
+
+    def _icon(self):
+        try:
+            h = ctypes.windll.shell32.ExtractIconW(None, sys.executable, 0)
+            if h:
+                return h
+        except Exception:
+            pass
+        try:
+            return ctypes.windll.user32.LoadIconW(None, ctypes.c_wchar_p(32512))
+        except Exception:
+            return None
+
+    def _run(self):
+        user32 = ctypes.windll.user32
+        kernel32 = ctypes.windll.kernel32
+        WNDPROC = ctypes.WINFUNCTYPE(ctypes.c_ssize_t, wintypes.HWND, wintypes.UINT,
+                                     wintypes.WPARAM, wintypes.LPARAM)
+
+        def on_message(hwnd, msg, wparam, lparam):
+            try:
+                if msg == self.WM_TRAY:
+                    event = int(lparam) & 0xFFFF
+                    if event in (0x0204, 0x0205):
+                        self._menu(hwnd)
+                    elif event == 0x0203:
+                        self.app.root.after(0, self.app.generate)
+                    return 0
+                if msg == 0x0010:
+                    user32.DestroyWindow(hwnd)
+                    user32.PostQuitMessage(0)
+                    return 0
+            except Exception:
+                pass
+            return user32.DefWindowProcW(hwnd, msg, wparam, lparam)
+
+        self._wndproc = WNDPROC(on_message)
+        class WNDCLASSW(ctypes.Structure):
+            _fields_ = [
+                ("style", wintypes.UINT), ("lpfnWndProc", ctypes.c_void_p),
+                ("cbClsExtra", ctypes.c_int), ("cbWndExtra", ctypes.c_int),
+                ("hInstance", wintypes.HINSTANCE), ("hIcon", wintypes.HICON),
+                ("hCursor", wintypes.HANDLE), ("hbrBackground", wintypes.HBRUSH),
+                ("lpszMenuName", wintypes.LPCWSTR), ("lpszClassName", wintypes.LPCWSTR),
+            ]
+        wc = WNDCLASSW()
+        wc.lpfnWndProc = ctypes.cast(self._wndproc, ctypes.c_void_p)
+        wc.hInstance = kernel32.GetModuleHandleW(None)
+        wc.lpszClassName = "MuseWriteTrayWnd"
+        user32.RegisterClassW(ctypes.byref(wc))
+        self.hwnd = user32.CreateWindowExW(0, wc.lpszClassName, "MuseWriteTray",
+                                           0, 0, 0, 0, 0, None, None, wc.hInstance, None)
+        if not self.hwnd:
+            return
+        nid = self._nid()
+        ok_add = ctypes.windll.shell32.Shell_NotifyIconW(0, ctypes.byref(nid))
+        try:
+            self.app.log.info("app", "tray add ok=" + str(bool(ok_add)) + " hwnd=" + str(self.hwnd))
+        except Exception:
+            pass
+        msg = wintypes.MSG()
+        while user32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
+            user32.TranslateMessage(ctypes.byref(msg))
+            user32.DispatchMessageW(ctypes.byref(msg))
+
+    def _menu(self, hwnd):
+        user32 = ctypes.windll.user32
+        menu = user32.CreatePopupMenu()
+        user32.AppendMenuW(menu, 0x0000, self.MENU_GENERATE, "生成三条候选（Ctrl+Alt+Space）")
+        user32.AppendMenuW(menu, 0x0000, self.MENU_SETTINGS, "设置（Ctrl+Alt+S）")
+        user32.AppendMenuW(menu, 0x0800, 0, None)
+        user32.AppendMenuW(menu, 0x0000, self.MENU_REPO, "打开项目主页 / 更新日志")
+        user32.AppendMenuW(menu, 0x0800, 0, None)
+        user32.AppendMenuW(menu, 0x0000, self.MENU_QUIT, "退出")
+        pt = wintypes.POINT()
+        user32.GetCursorPos(ctypes.byref(pt))
+        user32.SetForegroundWindow(hwnd)
+        cmd = user32.TrackPopupMenu(menu, 0x0100, pt.x, pt.y, 0, hwnd, None)
+        user32.PostMessageW(hwnd, 0, 0, 0)
+        user32.DestroyMenu(menu)
+        if cmd == self.MENU_GENERATE:
+            self.app.root.after(0, self.app.generate)
+        elif cmd == self.MENU_SETTINGS:
+            self.app.root.after(0, self.app.open_settings)
+        elif cmd == self.MENU_REPO:
+            try:
+                webbrowser.open(REPO_URL)
+            except Exception:
+                pass
+        elif cmd == self.MENU_QUIT:
+            self.app.root.after(0, self.app.quit)
+
+
 class MuseWriteApp:
     def __init__(self, cfg, config_file):
         self.cfg = cfg
@@ -2656,16 +2816,43 @@ class MuseWriteApp:
         return False
 
     def _show_update(self, tag, page, notes):
+        """只提示 + 打开下载页，绝不自动下载或安装。"""
         try:
-            msg = "当前版本 v" + VERSION + "\n\n最新 v" + tag + "\n\n" + (notes or "")
-            if messagebox.askyesno("有新版本 v" + tag, msg + "\n\n要去下载页看看吗？（不会自动安装）"):
+            win = tk.Toplevel(self.root)
+            win.title("有新版本 v" + tag)
+            win.configure(bg="#f3f4f6")
+            win.geometry("460x300")
+            win.attributes("-topmost", True)
+            head = ttk.Label(win, text="有新版本 v" + tag, font=("Microsoft YaHei UI", 12, "bold"))
+            head.pack(anchor="w", padx=14, pady=(14, 6))
+            body = ttk.Label(win, text="当前版本 v" + VERSION + "　→　最新 v" + tag,
+                             foreground="#374151")
+            body.pack(anchor="w", padx=14)
+            txt = tk.Text(win, height=6, wrap="word", relief="flat")
+            txt.pack(fill="both", expand=True, padx=14, pady=8)
+            txt.insert("1.0", (notes or "").strip() or "（这次没有写更新说明）")
+            txt.configure(state="disabled")
+            tip = ttk.Label(win, text="点「打开下载页」会用浏览器打开 GitHub 发布页；不会自动下载或安装。",
+                            foreground="#6b7280", wraplength=420, justify="left")
+            tip.pack(anchor="w", padx=14)
+            row = ttk.Frame(win)
+            row.pack(fill="x", padx=14, pady=12)
+            def open_page():
                 if page:
                     webbrowser.open(page)
+                win.destroy()
+            ttk.Button(row, text="打开下载页", command=open_page).pack(side="right")
+            ttk.Button(row, text="以后再说", command=win.destroy).pack(side="right", padx=(0, 8))
         except Exception:
             pass
 
     # ---- 生命周期 ----
     def quit(self):
+        try:
+            if getattr(self, "tray", None):
+                self.tray.stop()
+        except Exception:
+            pass
         try:
             self.hotkeys.stop()
             self.cancel_event.set()
@@ -2681,6 +2868,12 @@ class MuseWriteApp:
                 self.root.after(250, lambda: self.overlay.show_startup_hint())
         except Exception:
             pass
+        try:
+            self.tray = TrayIcon(self)
+            self.tray.start()
+            self.log.info("app", "tray started")
+        except Exception as exc:
+            self.log.warn("app", "tray failed: " + str(exc))
         self.root.mainloop()
 
 

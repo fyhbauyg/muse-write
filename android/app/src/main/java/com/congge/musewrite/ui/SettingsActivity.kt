@@ -45,6 +45,7 @@ class SettingsActivity : Activity() {
     private companion object {
         const val REQ_EXPORT = 1001
         const val REQ_IMPORT = 1002
+        private const val REPO_URL = "https://github.com/fyhbauyg/muse-write"
         const val REQ_EXPORT_LOG = 1003
         const val REQ_STYLE = 1004
         const val REQ_CTX_FILE = 1005
@@ -259,7 +260,22 @@ class SettingsActivity : Activity() {
         verRow.addView(UiKit.label(this, "版本 " + ver, 13f, UiKit.SUB), LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
         verRow.addView(UiKit.button(this, "检查更新", false) { checkUpdateNow() })
         root.addView(verRow)
-        root.addView(UiKit.label(this, "只提示新版本，不会自动下载或安装。", 12f, UiKit.SUB))
+        root.addView(UiKit.label(this, "只提示新版本，点按钮用浏览器打开下载页，不会自动下载或安装。", 12f, UiKit.SUB))
+        val repo = UiKit.label(this, "项目主页 / 更新日志：" + REPO_URL, 13f, UiKit.ACCENT)
+        repo.setPadding(0, UiKit.dp(this, 6f), 0, 0)
+        repo.setOnClickListener {
+            runCatching { startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(REPO_URL))) }
+                .onFailure { toast("没有可用的浏览器") }
+        }
+        root.addView(repo)
+        val copyRepo = UiKit.label(this, "点上面的地址可打开 GitHub；长按可复制链接。", 12f, UiKit.SUB)
+        copyRepo.setOnLongClickListener {
+            val cm = getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+            cm.setPrimaryClip(android.content.ClipData.newPlainText("repo", REPO_URL))
+            toast("已复制仓库地址")
+            true
+        }
+        root.addView(copyRepo)
 
         val foot = UiKit.label(this, "配置字段与 PC 端完全同名，导出的 config.json 可直接互拷。", 12f, UiKit.SUB)
         foot.setPadding(0, UiKit.dp(this, 12f), 0, UiKit.dp(this, 24f))
@@ -512,7 +528,7 @@ class SettingsActivity : Activity() {
             AlertDialog.Builder(this@SettingsActivity)
                 .setTitle("有新版本 v" + info.version)
                 .setMessage(info.notes)
-                .setPositiveButton("去下载") { _, _ ->
+                .setPositiveButton("打开下载页") { _, _ ->
                     runCatching { startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(info.pageUrl))) }
                 }
                 .setNegativeButton("关闭", null)

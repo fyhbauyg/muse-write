@@ -14,6 +14,7 @@ param(
 
 $ErrorActionPreference = "Stop"
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
+$iconPath = Join-Path (Split-Path -Parent $here) "pc\assets\musewrite.ico"
 $root = Split-Path -Parent $here
 Set-Location $here
 
@@ -126,6 +127,7 @@ if (-not $OneDir) { $extra += "--onefile" }
 $resourcesDir = Join-Path $here "resources"
 $arguments = $extra + @(
     "--noconfirm", "--clean", "--windowed",
+    "--icon", "$iconPath",
     "--name", "MuseWrite",
     "--add-data", "$resourcesDir;resources",
     "--distpath", "dist",
