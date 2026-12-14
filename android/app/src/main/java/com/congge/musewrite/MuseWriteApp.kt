@@ -45,6 +45,11 @@ class MuseWriteApp : Application() {
      */
     private fun autoConfigure() {
         val cfg = MwConfigStore.load(this)
+        // 自定义默认 API 留空：不自动探测覆盖，等用户填写或选择厂商预设
+        if (cfg.str("api_host").isBlank() && cfg.str("api_path").isBlank() && cfg.str("endpoint").isBlank()) {
+            MwLog.tryLog("app", "自定义 API 为空，等待手动配置")
+            return
+        }
         Thread {
             runCatching {
                 val log = MwLog(this, cfg)
@@ -72,6 +77,8 @@ class MuseWriteApp : Application() {
     }
 
     private fun applyFound(cfg: com.congge.musewrite.core.MwConfig, base: String, models: List<String>, key: String) {
+        cfg.put("api_host", base + "/v1")
+        cfg.put("api_path", "/chat/completions")
         cfg.put("endpoint", base + "/v1/chat/completions")
         if (models.isNotEmpty() && cfg.str("model").isBlank()) cfg.put("model", models.first())
         if (models.isNotEmpty()) cfg.put("model", models.first())

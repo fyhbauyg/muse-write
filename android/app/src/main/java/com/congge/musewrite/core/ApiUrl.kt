@@ -1,0 +1,37 @@
+package com.congge.musewrite.core
+
+/** Chatbox 风格 API 主机 + 路径：默认自定义留空；主机填好后自动补全 /chat/completions。 */
+object ApiUrl {
+    const val DEFAULT_PATH = "/chat/completions"
+    const val PLACEHOLDER_HOST = "http://127.0.0.1:8080/v1"
+    const val PLACEHOLDER_PATH = "/chat/completions"
+
+    fun compose(host: String?, path: String?): String {
+        val h = (host ?: "").trim().trimEnd('/')
+        if (h.isEmpty()) return ""
+        var p = (path ?: "").trim()
+        if (p.isEmpty()) p = DEFAULT_PATH
+        if (!p.startsWith("/")) p = "/$p"
+        return h + p
+    }
+
+    fun split(endpoint: String?): Pair<String, String> {
+        val ep = (endpoint ?: "").trim()
+        if (ep.isEmpty()) return "" to ""
+        val i = ep.indexOf("/chat/completions")
+        if (i >= 0) return ep.substring(0, i).trimEnd('/') to ep.substring(i)
+        return ep.trimEnd('/') to ""
+    }
+
+    /** 统一归一化：主机里若粘进完整接口，自动拆成主机 + 路径；主机非空、路径为空时补 /chat/completions。 */
+    fun normalize(host: String?, path: String?): Pair<String, String> {
+        var h = (host ?: "").trim()
+        var p = (path ?: "").trim()
+        if (h.contains("/chat/completions")) {
+            val sp = split(h); h = sp.first; p = sp.second
+        }
+        if (h.isNotEmpty() && p.isEmpty()) p = DEFAULT_PATH
+        if (p.isNotEmpty() && !p.startsWith("/")) p = "/$p"
+        return h.trimEnd('/') to p
+    }
+}

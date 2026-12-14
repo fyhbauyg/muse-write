@@ -7,9 +7,12 @@
   "required": [
     "schema_version",
     "endpoint",
+    "api_host",
+    "api_path",
     "model",
     "vendor_preset",
     "api_key",
+    "api_key_by_vendor",
     "api_key_source",
     "api_key_env",
     "request_extra_headers",
@@ -75,8 +78,8 @@
     },
     "endpoint": {
       "type": "string",
-      "description": "OpenAI 兼容 chat/completions 完整 URL",
-      "default": "http://127.0.0.1:8080/v1/chat/completions"
+      "description": "由 api_host + api_path 自动拼接的完整请求地址（内部同步字段，旧配置兼容读取）",
+      "default": ""
     },
     "model": {
       "type": "string",
@@ -89,6 +92,11 @@
       "type": "string",
       "description": "直接填写的密钥，仅 api_key_source=config 时生效",
       "default": ""
+    },
+    "api_key_by_vendor": {
+      "type": "string",
+      "description": "各厂商预设各自的 API 密钥（JSON 字符串映射 vendor_preset id → key）；切换厂商自动换回该厂商的 key",
+      "default": "{}"
     },
     "api_key_source": {
       "type": "string",
@@ -122,6 +130,16 @@
       "type": "string",
       "description": "厂商预设 id（来源 Chatbox/DSH 厂商目录，见 vendors.json）；custom=不改接口/模型",
       "default": "custom"
+    },
+    "api_host": {
+      "type": "string",
+      "description": "API 主机（含 /v1 等前缀），如 http://127.0.0.1:8080/v1；自定义默认留空，输入后自动补全 API 路径",
+      "default": ""
+    },
+    "api_path": {
+      "type": "string",
+      "description": "API 路径，如 /chat/completions；选择厂商或输入主机后自动补全，可手改",
+      "default": ""
     },
     "temperature": {
       "type": "number",

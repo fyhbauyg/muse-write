@@ -7,6 +7,8 @@ data class VendorPreset(
     val id: String,
     val name: String,
     val endpoint: String,
+    val apiHost: String,
+    val apiPath: String,
     val models: List<String>,
     val thinkingApi: String,
     val auth: String,
@@ -30,7 +32,11 @@ object VendorPresets {
                 val models = ArrayList<String>()
                 val ma = o.optJSONArray("models")
                 if (ma != null) for (j in 0 until ma.length()) { val m = ma.optString(j); if (m.isNotBlank()) models.add(m) }
-                list.add(VendorPreset(id, o.optString("name", id), o.optString("endpoint"), models,
+                var host = o.optString("api_host")
+                var path = o.optString("api_path")
+                val ep = o.optString("endpoint")
+                if (host.isBlank() && path.isBlank() && ep.isNotBlank()) { val sp = ApiUrl.split(ep); host = sp.first; path = sp.second }
+                list.add(VendorPreset(id, o.optString("name", id), ep, host, path, models,
                     o.optString("thinking_api", "auto"), o.optString("auth", "api_key"), o.optString("note")))
             }
         }

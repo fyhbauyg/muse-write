@@ -45,10 +45,14 @@ class MwConfig(val values: MutableMap<String, Any> = LinkedHashMap()) {
         val DEFAULTS: Map<String, Any> = linkedMapOf(
             // 1.1 连接
             "schema_version" to 1,
-            "endpoint" to "http://127.0.0.1:8080/v1/chat/completions",
+            // 自定义默认：API 主机 / 路径 / 地址均留空，由用户输入或厂商预设填入
+            "endpoint" to "",
+            "api_host" to "",
+            "api_path" to "",
             "model" to "Qwen3.5",
             "vendor_preset" to "custom",
             "api_key" to "",
+            "api_key_by_vendor" to "{}",
             "api_key_source" to "config",
             "api_key_env" to "MUSEWRITE_API_KEY",
             "request_extra_headers" to "{}",
@@ -170,10 +174,27 @@ object MwConfigStore {
         for ((k, d) in MwConfig.DEFAULTS) {
             cfg.put(k, coerce(d, all[k]))
         }
+        // 旧配置迁移：没有 api_host/api_path 时从 endpoint 拆出；有旧 key 时归到当前厂商
+        val hasHostPath = all.containsKey("api_host") || all.containsKey("api_path")
+        if (!hasHostPath && cfg.str("endpoint").isNotBlank()) {
+            val sp = ApiUrl.split(cfg.str("endpoint")); cfg.put("api_host", sp.first); cfg.put("api_path", sp.second)
+        }
+        if ((cfg.str("api_host").isNotBlank() || cfg.str("api_path").isNotBlank())) {
+            cfg.put("endpoint", ApiUrl.compose(cfg.str("api_host"), cfg.str("api_path")))
+        }
+        if (!all.containsKey("api_key_by_vendor")) {
+            val oldKey = cfg.str("api_key").trim(); val vid = cfg.str("vendor_preset").ifBlank { "custom" }
+            cfg.put("api_key_by_vendor", if (oldKey.isBlank()) "{}" else org.json.JSONObject().put(vid, oldKey).toString())
+        }
         return cfg
     }
 
     fun save(ctx: Context, cfg: MwConfig) {
+        // 只要存在 api_host / api_path，就把 endpoint 同步为两者拼接结果
+        if (cfg.values.containsKey("api_host") || cfg.values.containsKey("api_path")) {
+            val host = cfg.str("api_host").trim()
+            if (host.isNotEmpty()) cfg.put("endpoint", ApiUrl.compose(host, cfg.str("api_path")))
+        }
         val e = prefs(ctx).edit()
         for ((k, v) in cfg.values) {
             // 一律按默认值声明的类型落盘，避免出现「温度存成字符串」这类脏数据

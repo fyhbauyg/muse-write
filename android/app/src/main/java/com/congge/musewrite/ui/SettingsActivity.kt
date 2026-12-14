@@ -72,6 +72,10 @@ class SettingsActivity : Activity() {
     private var vendors: List<com.congge.musewrite.core.VendorPreset> = emptyList()
     private var bindingValues = false
     private var vendorReady = false
+    private var updatingApi = false
+    private val apiKeyVault = org.json.JSONObject()
+    private var lastVendorId = "custom"
+    private var apiPreviewLabel: TextView? = null
 
     private lateinit var styleValues: List<String>
     private lateinit var styleLabels: List<String>
@@ -80,6 +84,12 @@ class SettingsActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         cfg = MwConfigStore.load(this)
+        lastVendorId = cfg.str("vendor_preset").ifBlank { "custom" }
+        runCatching { val srcObj = org.json.JSONObject(cfg.str("api_key_by_vendor").ifBlank { "{}" }); val ks = srcObj.keys(); while (ks.hasNext()) { val k = ks.next(); apiKeyVault.put(k, srcObj.optString(k, "")) } }
+        runCatching {
+            val curKey = cfg.str("api_key").trim()
+            if (curKey.isNotEmpty() && !apiKeyVault.has(lastVendorId)) apiKeyVault.put(lastVendorId, curKey)
+        }
         val pack = PromptPack.load(this)
         styleValues = pack.styleNames()
         styleLabels = styleValues.map { pack.styleLabel(it) }
@@ -134,8 +144,14 @@ class SettingsActivity : Activity() {
             }
             override fun onNothingSelected(parent: android.widget.AdapterView<*>?) = Unit
         }
-        root.addView(UiKit.label(this, "选中厂商会自动填入接口地址、默认模型、思考参数格式；之后仍可手动改。思考强度保持你当前选择（默认关闭）。", 12f, UiKit.SUB))
-        editField(root, "endpoint", "接口地址 endpoint", "http://127.0.0.1:8080/v1/chat/completions", false)
+        root.addView(UiKit.label(this, "选中厂商会自动填入 API 主机、API 路径、默认模型、思考参数格式，并切换成该厂商自己的 API Key；自定义默认全部留空。", 12f, UiKit.SUB))
+        val hostInput = editField(root, "api_host", "API 主机 api_host", "例如 http://127.0.0.1:8080/v1", false)
+        val pathInput = editField(root, "api_path", "API 路径 api_path", "留空自动补全 /chat/completions", false)
+        val previewLabel = UiKit.label(this, "", 12f, UiKit.ACCENT)
+        previewLabel.setPadding(0, UiKit.dp(this, 2f), 0, UiKit.dp(this, 4f))
+        apiPreviewLabel = previewLabel
+        root.addView(previewLabel)
+        wireApiAutocomplete(hostInput, pathInput, previewLabel)
         val modelRow = LinearLayout(this)
         modelRow.orientation = LinearLayout.HORIZONTAL
         modelRow.gravity = Gravity.CENTER_VERTICAL
@@ -144,8 +160,8 @@ class SettingsActivity : Activity() {
         modelRow.addView(UiKit.button(this, "拉取列表", false) { fetchModels() })
 
         root.addView(modelRow)
-        // 密钥只有一个来源：这里填的那个。填了就发，空着就不发 Authorization。
-        editField(root, "api_key", "密钥 api_key", "留空表示不用", false, password = true)
+        // 每个厂商预设各自保存 Key：切换厂商自动载入对应 key，不会把旧厂商的 key 带过去
+        editField(root, "api_key", "API 密钥 api_key", "留空表示不用；各厂商分别保存", false, password = true)
         switchField(root, "allow_insecure_http", "允许明文 http:// 连接（不只是本机）")
         root.addView(UiKit.label(this, "说明：默认只放行 127.0.0.1 这类本机地址；模型服务在局域网其它机器上（例如 192.168.x.x）时需要打开这一项。", 12f, UiKit.SUB))
         // 测试连接属于连接配置，放在「连接」区
@@ -386,15 +402,64 @@ class SettingsActivity : Activity() {
         return sp
     }
 
+    private fun wireApiAutocomplete(hostInput: EditText, pathInput: EditText, preview: TextView) {
+        fun refresh() {
+            if (updatingApi) return
+            val rawH = hostInput.text?.toString() ?: ""
+            val rawP = pathInput.text?.toString() ?: ""
+            val normalized = com.congge.musewrite.core.ApiUrl.normalize(rawH, rawP)
+            if (normalized.first != rawH || normalized.second != rawP) {
+                updatingApi = true
+                try {
+                    if (normalized.first != rawH) hostInput.setText(normalized.first)
+                    if (normalized.second != rawP) pathInput.setText(normalized.second)
+                } finally { updatingApi = false }
+            }
+            val full = com.congge.musewrite.core.ApiUrl.compose(normalized.first, normalized.second)
+            preview.text = if (full.isBlank()) "预览：（填写 API 主机后自动补全 /chat/completions）" else "预览：$full"
+        }
+        val watcher = object : android.text.TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
+            override fun afterTextChanged(s: android.text.Editable?) {
+                if (bindingValues || updatingApi) return
+                refresh()
+            }
+        }
+        hostInput.addTextChangedListener(watcher)
+        pathInput.addTextChangedListener(watcher)
+        preview.tag = "apiPreview"
+    }
+
     private fun applyVendorPreset(position: Int) {
         val v = vendors.getOrNull(position) ?: return
-        if (v.id == "custom") return
-        if (v.endpoint.isNotBlank()) edits["endpoint"]?.setText(v.endpoint)
-        if (v.models.isNotEmpty()) edits["model"]?.setText(v.models.first())
-        val idx = com.congge.musewrite.core.Thinking.APIS.indexOf(v.thinkingApi)
-        if (idx >= 0) spinners["thinking_api"]?.setSelection(idx)
-        var msg = "已选厂商：" + v.name + "；已填入接口地址 / 默认模型 / 思考参数格式，点「保存」生效。"
-        if (v.auth != "api_key" || v.note.isNotBlank()) msg += " " + v.note
+        // 切换前先把当前输入框里的 key 存回旧厂商，再载入新厂商的 key
+        val curKey = edits["api_key"]?.text?.toString()?.trim().orEmpty()
+        if (curKey.isNotEmpty()) runCatching { apiKeyVault.put(lastVendorId, curKey) }
+        else runCatching { apiKeyVault.remove(lastVendorId) }
+        val newId = v.id
+        lastVendorId = newId
+        runCatching { edits["api_key"]?.setText(apiKeyVault.optString(newId, "")) }
+        updatingApi = true
+        try {
+            if (v.id == "custom") {
+                edits["api_host"]?.setText("")
+                edits["api_path"]?.setText("")
+                val idx0 = com.congge.musewrite.core.Thinking.APIS.indexOf("auto")
+                if (idx0 >= 0) spinners["thinking_api"]?.setSelection(idx0)
+            } else {
+                if (v.apiHost.isNotBlank()) edits["api_host"]?.setText(v.apiHost)
+                edits["api_path"]?.setText(v.apiPath.ifBlank { com.congge.musewrite.core.ApiUrl.DEFAULT_PATH })
+                if (v.models.isNotEmpty()) edits["model"]?.setText(v.models.first())
+                val idx = com.congge.musewrite.core.Thinking.APIS.indexOf(v.thinkingApi)
+                if (idx >= 0) spinners["thinking_api"]?.setSelection(idx)
+            }
+        } finally { updatingApi = false }
+        // 手动刷新预览
+        val full2 = com.congge.musewrite.core.ApiUrl.compose(edits["api_host"]?.text?.toString(), edits["api_path"]?.text?.toString())
+        apiPreviewLabel?.text = if (full2.isBlank()) "预览：（填写 API 主机后自动补全 /chat/completions）" else "预览：$full2"
+        val msg = if (v.id == "custom") "已切到自定义：API 主机/路径已清空，Key 为自定义专用；输入主机后自动补全 /chat/completions。"
+        else "已选厂商：${v.name}；已填入 API 主机/路径、默认模型，并载入该厂商自己的 Key。" + (if (v.note.isNotBlank()) " ${v.note}" else "")
         toast(msg)
     }
 
@@ -452,13 +517,13 @@ class SettingsActivity : Activity() {
 
     private fun bindValues() {
         cfg = MwConfigStore.load(this)
+        bindingValues = true
         for ((key, e) in edits) {
             e.setText(cfg.str(key))
         }
         for ((key, s) in switches) {
             s.isChecked = cfg.bool(key)
         }
-        bindingValues = true
         try {
             for ((key, sp) in spinners) {
                 val values = (sp.tag as List<*>)?.map { it.toString() } ?: emptyList()
@@ -478,6 +543,9 @@ class SettingsActivity : Activity() {
                 input.setText(String.format(java.util.Locale.US, fmt, current))
             }
         } finally { bindingValues = false }
+        apiPreviewLabel?.text = com.congge.musewrite.core.ApiUrl.compose(cfg.str("api_host"), cfg.str("api_path")).let {
+            if (it.isBlank()) "预览：（填写 API 主机后自动补全 /chat/completions）" else "预览：$it"
+        }
     }
 
     private fun collect(cfg: MwConfig) {
@@ -501,6 +569,21 @@ class SettingsActivity : Activity() {
                 ?: if (key == "temperature" || key == "top_p") cfg.float(key).times(scale).toInt() else cfg.int(key)
             val s = scaled.coerceIn(min, max)
             if (key == "temperature" || key == "top_p") cfg.put(key, s.toFloat() / scale) else cfg.put(key, s)
+        }
+        // API 主机 + 路径：自动补全并同步完整 endpoint
+        var host = edits["api_host"]?.text?.toString()?.trim().orEmpty()
+        var path = edits["api_path"]?.text?.toString()?.trim().orEmpty()
+        if (host.contains("/chat/completions")) { val sp = com.congge.musewrite.core.ApiUrl.split(host); host = sp.first; path = sp.second }
+        if (host.isNotEmpty() && path.isEmpty()) path = com.congge.musewrite.core.ApiUrl.DEFAULT_PATH
+        if (path.isNotEmpty() && !path.startsWith("/")) path = "/$path"
+        cfg.put("api_host", host); cfg.put("api_path", path)
+        cfg.put("endpoint", com.congge.musewrite.core.ApiUrl.compose(host, path))
+        // 多 key：把当前厂商的 key 存回自己的格，不覆盖其他厂商
+        val vid = cfg.str("vendor_preset").ifBlank { "custom" }
+        val activeKey = edits["api_key"]?.text?.toString()?.trim().orEmpty()
+        runCatching {
+            if (activeKey.isNotEmpty()) apiKeyVault.put(vid, activeKey) else apiKeyVault.remove(vid)
+            cfg.put("api_key_by_vendor", apiKeyVault.toString())
         }
         cfg.put("candidate_count", 3)
         cfg.put("schema_version", 1)
@@ -682,7 +765,7 @@ class SettingsActivity : Activity() {
                 toast("扫描了本机网段和 8080/8081/80，没找到可用的模型服务")
                 return@launch
             }
-            edits["endpoint"]?.setText(found.base + "/v1/chat/completions")
+            edits["api_host"]?.setText(found.base + "/v1"); edits["api_path"]?.setText("/chat/completions"); apiPreviewLabel?.text = "预览：" + found.base + "/v1/chat/completions"
             toast("已填好 " + found.base)
             showModels(found.models)
         }
@@ -718,7 +801,7 @@ class SettingsActivity : Activity() {
                     }.getOrNull()
                 }
                 if (found != null && found.models.isNotEmpty()) {
-                    edits["endpoint"]?.setText(found.base + "/v1/chat/completions")
+                    edits["api_host"]?.setText(found.base + "/v1"); edits["api_path"]?.setText("/chat/completions"); apiPreviewLabel?.text = "预览：" + found.base + "/v1/chat/completions"
                     toast("已自动改用 " + found.base + "，点「拉取列表」确认")
                     showModels(found.models)
                     return@launch

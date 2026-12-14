@@ -80,6 +80,8 @@ class HttpLlmClient(private val ctx: Context, private val cfg: MwConfig, private
             // 换网（家里 Wi-Fi ↔ EasyTier）后旧地址必挂，这里自动换一个能通的再试一次。
             if (e.code != "MW-E101" && e.code != "MW-E110") throw e
             val found = EndpointProbe.probe(ctx, MwConfigStore.apiKey(cfg), log) ?: throw e
+            cfg.put("api_host", found.base + "/v1")
+            cfg.put("api_path", "/chat/completions")
             cfg.put("endpoint", found.base + "/v1/chat/completions")
             MwConfigStore.save(ctx, cfg)
             log.i("llm", "地址不可达，已切到 " + found.base + " 重试")

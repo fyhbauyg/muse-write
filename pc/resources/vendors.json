@@ -8,13 +8,15 @@
     {
       "id": "custom",
       "name": "自定义 / 本地 OpenAI 兼容",
-      "endpoint": "http://127.0.0.1:8080/v1/chat/completions",
+      "endpoint": "",
       "models": [
         "Qwen3.5"
       ],
       "thinking_api": "auto",
       "auth": "none",
-      "note": "保留当前接口与模型；只改思考强度"
+      "note": "自定义：接口主机和 API 路径默认留空；输入主机后自动补全 /chat/completions，也可手填完整地址。",
+      "api_host": "",
+      "api_path": ""
     },
     {
       "id": "openai",
@@ -36,7 +38,9 @@
       ],
       "thinking_api": "openai",
       "auth": "api_key",
-      "note": ""
+      "note": "",
+      "api_host": "https://api.openai.com/v1",
+      "api_path": "/chat/completions"
     },
     {
       "id": "claude",
@@ -58,7 +62,9 @@
       ],
       "thinking_api": "openai",
       "auth": "api_key",
-      "note": ""
+      "note": "",
+      "api_host": "https://api.anthropic.com/v1",
+      "api_path": "/chat/completions"
     },
     {
       "id": "gemini",
@@ -80,19 +86,23 @@
       ],
       "thinking_api": "openai",
       "auth": "api_key",
-      "note": ""
+      "note": "",
+      "api_host": "https://generativelanguage.googleapis.com/v1beta/openai",
+      "api_path": "/chat/completions"
     },
     {
       "id": "deepseek",
       "name": "DeepSeek",
-      "endpoint": "https://api.deepseek.com/v1/chat/completions",
+      "endpoint": "https://api.deepseek.com/chat/completions",
       "models": [
         "deepseek-flash",
         "deepseek-v4-pro"
       ],
       "thinking_api": "deepseek",
       "auth": "api_key",
-      "note": ""
+      "note": "",
+      "api_host": "https://api.deepseek.com",
+      "api_path": "/chat/completions"
     },
     {
       "id": "qwen",
@@ -111,7 +121,9 @@
       ],
       "thinking_api": "qwen",
       "auth": "api_key",
-      "note": ""
+      "note": "",
+      "api_host": "https://dashscope.aliyuncs.com/compatible-mode/v1",
+      "api_path": "/chat/completions"
     },
     {
       "id": "minimax",
@@ -123,7 +135,9 @@
       ],
       "thinking_api": "openai",
       "auth": "api_key",
-      "note": ""
+      "note": "",
+      "api_host": "https://api.minimax.io/v1",
+      "api_path": "/chat/completions"
     },
     {
       "id": "minimax-cn",
@@ -135,7 +149,9 @@
       ],
       "thinking_api": "openai",
       "auth": "api_key",
-      "note": ""
+      "note": "",
+      "api_host": "https://api.minimaxi.com/v1",
+      "api_path": "/chat/completions"
     },
     {
       "id": "moonshot",
@@ -147,7 +163,9 @@
       ],
       "thinking_api": "openai",
       "auth": "api_key",
-      "note": ""
+      "note": "",
+      "api_host": "https://api.moonshot.ai/v1",
+      "api_path": "/chat/completions"
     },
     {
       "id": "moonshot-cn",
@@ -159,7 +177,9 @@
       ],
       "thinking_api": "openai",
       "auth": "api_key",
-      "note": ""
+      "note": "",
+      "api_host": "https://api.moonshot.cn/v1",
+      "api_path": "/chat/completions"
     },
     {
       "id": "siliconflow",
@@ -181,7 +201,9 @@
       ],
       "thinking_api": "auto",
       "auth": "api_key",
-      "note": ""
+      "note": "",
+      "api_host": "https://api.siliconflow.cn/v1",
+      "api_path": "/chat/completions"
     },
     {
       "id": "openrouter",
@@ -203,7 +225,9 @@
       ],
       "thinking_api": "openrouter",
       "auth": "api_key",
-      "note": ""
+      "note": "",
+      "api_host": "https://openrouter.ai/api/v1",
+      "api_path": "/chat/completions"
     },
     {
       "id": "ollama",
@@ -212,7 +236,9 @@
       "models": [],
       "thinking_api": "auto",
       "auth": "api_key",
-      "note": ""
+      "note": "",
+      "api_host": "http://127.0.0.1:11434/v1",
+      "api_path": "/chat/completions"
     },
     {
       "id": "lmstudio",
@@ -221,7 +247,9 @@
       "models": [],
       "thinking_api": "auto",
       "auth": "api_key",
-      "note": ""
+      "note": "",
+      "api_host": "http://127.0.0.1:1234/v1",
+      "api_path": "/chat/completions"
     },
     {
       "id": "azure",
@@ -230,7 +258,9 @@
       "models": [],
       "thinking_api": "openai",
       "auth": "custom",
-      "note": "需把资源名/部署名填入地址；鉴权用 api-key 头时请在配置里设置密钥并添加请求头"
+      "note": "需把资源名/部署名填入地址；鉴权用 api-key 头时请在配置里设置密钥并添加请求头",
+      "api_host": "https://YOUR-RESOURCE.openai.azure.com/openai/deployments/YOUR-DEPLOYMENT",
+      "api_path": "/chat/completions?api-version=2024-10-21"
     },
     {
       "id": "groq",
@@ -242,7 +272,9 @@
       ],
       "thinking_api": "openai",
       "auth": "api_key",
-      "note": ""
+      "note": "",
+      "api_host": "https://api.groq.com/openai/v1",
+      "api_path": "/chat/completions"
     },
     {
       "id": "xai",
@@ -259,7 +291,9 @@
       ],
       "thinking_api": "openai",
       "auth": "api_key",
-      "note": ""
+      "note": "",
+      "api_host": "https://api.x.ai/v1",
+      "api_path": "/chat/completions"
     },
     {
       "id": "mistral",
@@ -274,7 +308,9 @@
       ],
       "thinking_api": "openai",
       "auth": "api_key",
-      "note": ""
+      "note": "",
+      "api_host": "https://api.mistral.ai/v1",
+      "api_path": "/chat/completions"
     },
     {
       "id": "perplexity",
@@ -288,7 +324,9 @@
       ],
       "thinking_api": "openai",
       "auth": "api_key",
-      "note": ""
+      "note": "",
+      "api_host": "https://api.perplexity.ai",
+      "api_path": "/chat/completions"
     },
     {
       "id": "volcengine",
@@ -304,7 +342,9 @@
       ],
       "thinking_api": "openai",
       "auth": "api_key",
-      "note": ""
+      "note": "",
+      "api_host": "https://ark.cn-beijing.volces.com/api/v3",
+      "api_path": "/chat/completions"
     },
     {
       "id": "glm",
@@ -326,7 +366,9 @@
       ],
       "thinking_api": "openai",
       "auth": "api_key",
-      "note": ""
+      "note": "",
+      "api_host": "https://open.bigmodel.cn/api/paas/v4",
+      "api_path": "/chat/completions"
     },
     {
       "id": "glm-coding",
@@ -341,7 +383,9 @@
       ],
       "thinking_api": "openai",
       "auth": "api_key",
-      "note": ""
+      "note": "",
+      "api_host": "https://open.bigmodel.cn/api/coding/paas/v4",
+      "api_path": "/chat/completions"
     },
     {
       "id": "tencent-hunyuan",
@@ -354,7 +398,9 @@
       ],
       "thinking_api": "openai",
       "auth": "api_key",
-      "note": ""
+      "note": "",
+      "api_host": "https://api.hunyuan.cloud.tencent.com/v1",
+      "api_path": "/chat/completions"
     },
     {
       "id": "xiaomi-mimo",
@@ -366,7 +412,9 @@
       ],
       "thinking_api": "openai",
       "auth": "api_key",
-      "note": ""
+      "note": "",
+      "api_host": "https://api.xiaomimimo.com/v1",
+      "api_path": "/chat/completions"
     },
     {
       "id": "longcat",
@@ -377,7 +425,9 @@
       ],
       "thinking_api": "openai",
       "auth": "api_key",
-      "note": ""
+      "note": "",
+      "api_host": "https://api.longcat.chat/openai/v1",
+      "api_path": "/chat/completions"
     },
     {
       "id": "vercel-ai-gateway",
@@ -399,7 +449,9 @@
       ],
       "thinking_api": "openai",
       "auth": "api_key",
-      "note": ""
+      "note": "",
+      "api_host": "https://ai-gateway.vercel.sh/v1",
+      "api_path": "/chat/completions"
     },
     {
       "id": "github-copilot",
@@ -408,7 +460,9 @@
       "models": [],
       "thinking_api": "openai",
       "auth": "oauth",
-      "note": "需 GitHub Copilot OAuth/Token；在这里填可用的 Copilot token，不能用普通 OpenAI key"
+      "note": "需 GitHub Copilot OAuth/Token；在这里填可用的 Copilot token，不能用普通 OpenAI key",
+      "api_host": "https://api.githubcopilot.com",
+      "api_path": "/chat/completions"
     },
     {
       "id": "opencode-go",
@@ -430,7 +484,9 @@
       ],
       "thinking_api": "openai",
       "auth": "oauth",
-      "note": "OpenCode Go 需其账号 API key/OAuth，接口地址以官方当前文档为准"
+      "note": "OpenCode Go 需其账号 API key/OAuth，接口地址以官方当前文档为准",
+      "api_host": "https://opencode.ai/zen/go/v1",
+      "api_path": "/chat/completions"
     },
     {
       "id": "opencode-zen",
@@ -452,7 +508,9 @@
       ],
       "thinking_api": "openai",
       "auth": "oauth",
-      "note": "OpenCode Zen 需其账号 API key/OAuth，接口地址以官方当前文档为准"
+      "note": "OpenCode Zen 需其账号 API key/OAuth，接口地址以官方当前文档为准",
+      "api_host": "https://opencode.ai/zen/v1",
+      "api_path": "/chat/completions"
     },
     {
       "id": "bedrock",
@@ -469,7 +527,9 @@
       ],
       "thinking_api": "openai",
       "auth": "aws",
-      "note": "Bedrock 需 AWS SigV4 或 OpenAI 兼容网关，本应用仅支持在这里填网关地址和 Bearer key"
+      "note": "Bedrock 需 AWS SigV4 或 OpenAI 兼容网关，本应用仅支持在这里填网关地址和 Bearer key",
+      "api_host": "https://bedrock-runtime.us-east-1.amazonaws.com/openai/v1",
+      "api_path": "/chat/completions"
     },
     {
       "id": "openai-responses",
@@ -491,7 +551,9 @@
       ],
       "thinking_api": "openai",
       "auth": "oauth",
-      "note": "DSH 的 Responses 原生协议需专属请求格式；这里按 OpenAI Chat Completions 兼容方式，模型需支持该端点"
+      "note": "DSH 的 Responses 原生协议需专属请求格式；这里按 OpenAI Chat Completions 兼容方式，模型需支持该端点",
+      "api_host": "https://api.openai.com/v1",
+      "api_path": "/chat/completions"
     },
     {
       "id": "chatboxai",
@@ -500,7 +562,9 @@
       "models": [],
       "thinking_api": "none",
       "auth": "oauth",
-      "note": "Chatbox AI 为专有 OAuth/订阅接口，需按其客户端协议接入；仅收录厂商预设数据"
+      "note": "Chatbox AI 为专有 OAuth/订阅接口，需按其客户端协议接入；仅收录厂商预设数据",
+      "api_host": "https://chatboxai.app/api/v1",
+      "api_path": "/chat/completions"
     },
     {
       "id": "openai-codex",
@@ -509,7 +573,9 @@
       "models": [],
       "thinking_api": "openai",
       "auth": "oauth",
-      "note": "需 ChatGPT OAuth，本应用仅支持粘贴可用 token 并确认端点；仅收录厂商预设数据"
+      "note": "需 ChatGPT OAuth，本应用仅支持粘贴可用 token 并确认端点；仅收录厂商预设数据",
+      "api_host": "https://chatgpt.com/backend-api",
+      "api_path": "/chat/completions"
     },
     {
       "id": "google-vertex",
@@ -518,7 +584,9 @@
       "models": [],
       "thinking_api": "openai",
       "auth": "oauth",
-      "note": "需 GCP 项目与 OAuth access token；OpenAI 兼容端点需 Vertex AI OpenAI 兼容入口"
+      "note": "需 GCP 项目与 OAuth access token；OpenAI 兼容端点需 Vertex AI OpenAI 兼容入口",
+      "api_host": "https://us-central1-aiplatform.googleapis.com/v1/projects/YOUR_PROJECT/locations/us-central1/endpoints/openapi",
+      "api_path": "/chat/completions"
     },
     {
       "id": "ant-ling",
@@ -529,7 +597,9 @@
       ],
       "thinking_api": "openai",
       "auth": "api_key",
-      "note": ""
+      "note": "",
+      "api_host": "https://api.ant-ling.com/v1",
+      "api_path": "/chat/completions"
     },
     {
       "id": "baseten",
@@ -540,7 +610,9 @@
       ],
       "thinking_api": "openai",
       "auth": "api_key",
-      "note": ""
+      "note": "",
+      "api_host": "https://inference.baseten.co/v1",
+      "api_path": "/chat/completions"
     },
     {
       "id": "cerebras",
@@ -552,7 +624,9 @@
       ],
       "thinking_api": "openai",
       "auth": "api_key",
-      "note": ""
+      "note": "",
+      "api_host": "https://api.cerebras.ai/v1",
+      "api_path": "/chat/completions"
     },
     {
       "id": "fireworks",
@@ -563,7 +637,9 @@
       ],
       "thinking_api": "openai",
       "auth": "api_key",
-      "note": ""
+      "note": "",
+      "api_host": "https://api.fireworks.ai/inference/v1",
+      "api_path": "/chat/completions"
     },
     {
       "id": "huggingface",
@@ -574,7 +650,9 @@
       ],
       "thinking_api": "openai",
       "auth": "api_key",
-      "note": ""
+      "note": "",
+      "api_host": "https://router.huggingface.co/v1",
+      "api_path": "/chat/completions"
     },
     {
       "id": "kimi-coding",
@@ -585,7 +663,9 @@
       ],
       "thinking_api": "openai",
       "auth": "api_key",
-      "note": ""
+      "note": "",
+      "api_host": "https://api.kimi.com/coding/v1",
+      "api_path": "/chat/completions"
     },
     {
       "id": "meta",
@@ -596,7 +676,9 @@
       ],
       "thinking_api": "openai",
       "auth": "api_key",
-      "note": ""
+      "note": "",
+      "api_host": "https://api.meta.ai/v1",
+      "api_path": "/chat/completions"
     },
     {
       "id": "nvidia",
@@ -607,7 +689,9 @@
       ],
       "thinking_api": "openai",
       "auth": "api_key",
-      "note": ""
+      "note": "",
+      "api_host": "https://integrate.api.nvidia.com/v1",
+      "api_path": "/chat/completions"
     },
     {
       "id": "radius",
@@ -616,7 +700,9 @@
       "models": [],
       "thinking_api": "openai",
       "auth": "api_key",
-      "note": ""
+      "note": "",
+      "api_host": "https://radius.pi.dev/v1",
+      "api_path": "/chat/completions"
     },
     {
       "id": "together",
@@ -627,7 +713,9 @@
       ],
       "thinking_api": "openai",
       "auth": "api_key",
-      "note": ""
+      "note": "",
+      "api_host": "https://api.together.ai/v1",
+      "api_path": "/chat/completions"
     },
     {
       "id": "zai",
@@ -649,7 +737,9 @@
       ],
       "thinking_api": "openai",
       "auth": "api_key",
-      "note": ""
+      "note": "",
+      "api_host": "https://api.z.ai/api/coding/paas/v4",
+      "api_path": "/chat/completions"
     },
     {
       "id": "zai-coding-cn",
@@ -671,7 +761,9 @@
       ],
       "thinking_api": "openai",
       "auth": "api_key",
-      "note": ""
+      "note": "",
+      "api_host": "https://open.bigmodel.cn/api/coding/paas/v4",
+      "api_path": "/chat/completions"
     },
     {
       "id": "qwen-token-plan",
@@ -693,7 +785,9 @@
       ],
       "thinking_api": "qwen",
       "auth": "api_key",
-      "note": ""
+      "note": "",
+      "api_host": "https://token-plan.maas.qwencloudapi.com/compatible-mode/v1",
+      "api_path": "/chat/completions"
     },
     {
       "id": "qwen-token-plan-cn",
@@ -715,7 +809,9 @@
       ],
       "thinking_api": "qwen",
       "auth": "api_key",
-      "note": ""
+      "note": "",
+      "api_host": "https://token-plan.maas.qianwenaiapi.com/compatible-mode/v1",
+      "api_path": "/chat/completions"
     },
     {
       "id": "qwen-token-plan-individual",
@@ -737,7 +833,9 @@
       ],
       "thinking_api": "qwen",
       "auth": "api_key",
-      "note": ""
+      "note": "",
+      "api_host": "https://token-plan.maas.qwencloudapi.com/compatible-mode/v1",
+      "api_path": "/chat/completions"
     },
     {
       "id": "qwen-token-plan-individual-cn",
@@ -759,7 +857,9 @@
       ],
       "thinking_api": "qwen",
       "auth": "api_key",
-      "note": ""
+      "note": "",
+      "api_host": "https://token-plan.maas.qianwenaiapi.com/compatible-mode/v1",
+      "api_path": "/chat/completions"
     },
     {
       "id": "xiaomi-token-plan-ams",
@@ -771,7 +871,9 @@
       ],
       "thinking_api": "openai",
       "auth": "api_key",
-      "note": ""
+      "note": "",
+      "api_host": "https://token-plan-ams.xiaomimimo.com/v1",
+      "api_path": "/chat/completions"
     },
     {
       "id": "xiaomi-token-plan-cn",
@@ -783,7 +885,9 @@
       ],
       "thinking_api": "openai",
       "auth": "api_key",
-      "note": ""
+      "note": "",
+      "api_host": "https://token-plan-cn.xiaomimimo.com/v1",
+      "api_path": "/chat/completions"
     },
     {
       "id": "xiaomi-token-plan-sgp",
@@ -795,7 +899,9 @@
       ],
       "thinking_api": "openai",
       "auth": "api_key",
-      "note": ""
+      "note": "",
+      "api_host": "https://token-plan-sgp.xiaomimimo.com/v1",
+      "api_path": "/chat/completions"
     },
     {
       "id": "google-ai-ultra",
@@ -817,7 +923,9 @@
       ],
       "thinking_api": "openai",
       "auth": "oauth",
-      "note": "需 Google 账号 OAuth/对应 API 权限"
+      "note": "需 Google 账号 OAuth/对应 API 权限",
+      "api_host": "https://generativelanguage.googleapis.com/v1beta/openai",
+      "api_path": "/chat/completions"
     },
     {
       "id": "cloudflare-workers-ai",
@@ -828,7 +936,9 @@
       ],
       "thinking_api": "openai",
       "auth": "api_key",
-      "note": "需云账号 ID 与 API Token；把 YOUR_ACCOUNT 换成账号 ID"
+      "note": "需云账号 ID 与 API Token；把 YOUR_ACCOUNT 换成账号 ID",
+      "api_host": "https://api.cloudflare.com/client/v4/accounts/YOUR_ACCOUNT/ai/v1",
+      "api_path": "/chat/completions"
     },
     {
       "id": "cloudflare-ai-gateway",
@@ -837,7 +947,9 @@
       "models": [],
       "thinking_api": "openai",
       "auth": "api_key",
-      "note": "需账号 ID、网关名与 Gateway Token"
+      "note": "需账号 ID、网关名与 Gateway Token",
+      "api_host": "https://gateway.ai.cloudflare.com/v1/YOUR_ACCOUNT/YOUR_GATEWAY",
+      "api_path": "/chat/completions"
     },
     {
       "id": "typesafe",
@@ -846,7 +958,9 @@
       "models": [],
       "thinking_api": "openai",
       "auth": "api_key",
-      "note": "DSH 仅记录鉴权环境变量 TYPESAFE_API_KEY，端点以官方为准"
+      "note": "DSH 仅记录鉴权环境变量 TYPESAFE_API_KEY，端点以官方为准",
+      "api_host": "https://api.typesafe.ai/v1",
+      "api_path": "/chat/completions"
     }
   ]
 }

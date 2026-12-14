@@ -60,7 +60,7 @@ from datetime import datetime
 REPO_URL = "https://github.com/fyhbauyg/muse-write"
 APP_NAME = "灵感续"
 APP_ID = "MuseWrite"
-VERSION = "1.0.76"
+VERSION = "1.0.77"
 CONTRACT_VERSION = 1
 CANDIDATE_COUNT = 3
 USER_AGENT = "MuseWrite/1.0 (pc)"
@@ -137,10 +137,14 @@ def expand_path(value: str) -> str:
 DEFAULT_CONFIG = {
     # 1.1 连接
     "schema_version": 1,
-    "endpoint": "http://127.0.0.1:8080/v1/chat/completions",
+    # 自定义默认：API 主机/路径留空，由用户输入或选择厂商预设自动填入
+    "endpoint": "",
+    "api_host": "",
+    "api_path": "",
     "model": "Qwen3.5",
     "vendor_preset": "custom",
     "api_key": "",
+    "api_key_by_vendor": "{}",
     "api_key_source": "env",
     "api_key_env": "MUSEWRITE_API_KEY",
     "request_extra_headers": {},
@@ -247,6 +251,43 @@ def _type_ok(kind, value):
     return True
 
 
+DEFAULT_API_HOST = "http://127.0.0.1:8080/v1"
+DEFAULT_API_PATH = "/chat/completions"
+
+
+def api_compose(host, path):
+    """Chatbox 风格拼接：主机（含 /v1） + API 路径。路径为空/缺前导斜杠时自动补全。"""
+    h = str(host or "").strip().rstrip("/")
+    p = str(path or "").strip()
+    if not h:
+        return ""
+    if not p:
+        p = DEFAULT_API_PATH
+    if not p.startswith("/"):
+        p = "/" + p
+    return h + p
+
+
+def api_split(endpoint):
+    """把完整地址拆成 (api_host, api_path)；找不到 /chat/completions 时路径留空。"""
+    ep = str(endpoint or "").strip()
+    if not ep:
+        return "", ""
+    i = ep.find("/chat/completions")
+    if i >= 0:
+        return ep[:i].rstrip("/"), ep[i:]
+    return ep.rstrip("/"), ""
+
+
+def api_endpoint(cfg):
+    """优先由 api_host + api_path 生成 endpoint；二者都空时才回头用旧 endpoint。"""
+    host = str(cfg.get("api_host") or "").strip()
+    path = str(cfg.get("api_path") or "").strip()
+    if host or path:
+        return api_compose(host, path)
+    return str(cfg.get("endpoint") or "").strip()
+
+
 def validate_config(cfg, schema=None):
     """按 spec/config.schema.json 校验，返回中文问题列表（空列表 = 通过）。"""
     problems = []
@@ -291,6 +332,14 @@ def validate_config(cfg, schema=None):
             for hk in value.keys():
                 if str(hk).strip().lower() in _HEADER_FORBIDDEN:
                     problems.append(key + " 里不允许出现 " + str(hk) + "（契约 §1.1）")
+    host = str(cfg.get("api_host") or "").strip()
+    path = str(cfg.get("api_path") or "").strip()
+    if host and not re.match(r"^https?://[^/\s]+", host):
+        problems.append("api_host 应为 http:// 或 https:// 开头的主机地址")
+    if path and (" " in path or not path.startswith("/")):
+        problems.append("api_path 应以 / 开头且不含空格")
+    if host and not path:
+        problems.append("api_host 已填但 api_path 为空（OpenAI 兼容一般为 /chat/completions）")
     if isinstance(cfg.get("min_chars"), int) and isinstance(cfg.get("max_chars"), int):
         if cfg["min_chars"] >= cfg["max_chars"]:
             problems.append("min_chars 必须小于 max_chars")
@@ -309,6 +358,20 @@ def sanitize_config(raw, warn=None):
                 dropped.append(str(key))
     if dropped and warn:
         warn("unknown_config_key " + ",".join(dropped))
+    # 旧配置迁移：没有 api_host/api_path 时从 endpoint 拆出；自定义空地址保持空
+    if isinstance(raw, dict) and ("api_host" not in raw and "api_path" not in raw):
+        h0, p0 = api_split(raw.get("endpoint", ""))
+        cfg["api_host"], cfg["api_path"] = h0, p0
+    if isinstance(raw, dict) and "endpoint" not in raw and ("api_host" in raw or "api_path" in raw):
+        cfg["endpoint"] = api_compose(cfg.get("api_host"), cfg.get("api_path"))
+    # 多 key：每个厂商预设各自保存 key；旧配置把现有 key 归到当前 vendor_preset
+    if isinstance(raw, dict) and "api_key_by_vendor" not in raw:
+        old_key = str(cfg.get("api_key") or "").strip()
+        vid = str(cfg.get("vendor_preset") or "custom")
+        cfg["api_key_by_vendor"] = json.dumps({vid: old_key} if old_key else {}, ensure_ascii=False)
+    # endpoint 始终与主机+路径保持一致（若提供了 host/path）
+    if str(cfg.get("api_host") or "").strip() or str(cfg.get("api_path") or "").strip():
+        cfg["endpoint"] = api_compose(cfg.get("api_host"), cfg.get("api_path"))
     # candidate_count 是契约只读字段，恒为 3
     cfg["candidate_count"] = CANDIDATE_COUNT
     cfg["schema_version"] = CONTRACT_VERSION
@@ -1171,7 +1234,7 @@ def is_loopback(host):
 
 
 def validate_endpoint(cfg):
-    url = str(cfg.get("endpoint") or "").strip()
+    url = api_endpoint(cfg)
     if not url:
         raise MWError("MW-E105", detail="endpoint 为空")
     try:
@@ -1188,7 +1251,7 @@ def validate_endpoint(cfg):
 
 
 def models_url(cfg):
-    url = str(cfg.get("endpoint") or "").strip()
+    url = api_endpoint(cfg)
     parts = urllib.parse.urlsplit(url)
     path = parts.path or "/v1/chat/completions"
     for suffix in ("/chat/completions", "/completions"):
@@ -1241,7 +1304,7 @@ def resolve_thinking_api(cfg):
     if api != "auto":
         return api
     model = str(cfg.get("model") or "").strip().lower()
-    endpoint = str(cfg.get("endpoint") or "").strip().lower()
+    endpoint = api_endpoint(cfg).lower()
     if "openrouter" in endpoint:
         return "openrouter"
     if "qwen3" in model or model.startswith("qwq"):
@@ -2603,10 +2666,12 @@ class Overlay:
 
 FIELD_TABS = [
     ("连接", [
-        ("vendor_preset", "厂商预设", "vendor", "收录自 Chatbox 与 DSH 的厂商预置。选一个厂商会填入它的兼容接口地址、默认模型、思考参数格式；之后仍可手动改。默认自定义/本地不改动。"),
-        ("endpoint", "接口地址", "str", "完整的 /v1/chat/completions 地址"),
+        ("vendor_preset", "厂商预设", "vendor", "收录自 Chatbox 与 DSH 的厂商预置。选一个厂商会填入 API 主机、API 路径、默认模型、思考参数格式；之后仍可手动改。自定义模式默认 API 设定为空白。"),
+        ("api_host", "API 主机", "str", "如 http://127.0.0.1:8080/v1 或 https://api.deepseek.com。默认留空；填了主机后空路径会自动补全 /chat/completions"),
+        ("api_path", "API 路径", "str", "如 /chat/completions。留空时按主机自动补全；也可以直接粘贴完整接口到主机，系统会自动拆成主机+路径"),
         ("model", "模型名", "model", "从 /v1/models 拉取；取不到可直接手填"),
-        ("api_key", "密钥", "secret", "填了就用，留空就不发 Authorization；日志里一律打码"),
+        ("api_key", "密钥", "secret", "当前厂商的 API Key；填了就用，留空就不发 Authorization；日志里一律打码。每个厂商预设各自保存自己的 key，切换厂商自动换回"),
+        ("api_key_by_vendor", "各厂商密钥", "hidden", ""),
         ("request_extra_headers", "追加请求头", "headers", "每行一个：键 = 值；键名不能是 Authorization / Content-Type"),
         ("allow_insecure_http", "允许非环回 http", "bool", "环回地址（127.0.0.1 / localhost）永远允许"),
         ("schema_version", "配置版本", "readonly", "契约固定为 1"),
@@ -2793,6 +2858,15 @@ class SettingsDialog:
         self.schema = load_schema() or {}
         self.vendors = load_vendors()
         self.vendor_by_label = {v.get("name", v["id"]): v for v in self.vendors}
+        try:
+            self.key_by_vendor = json.loads(str(self.cfg.get("api_key_by_vendor") or "{}"))
+            if not isinstance(self.key_by_vendor, dict): self.key_by_vendor = {}
+        except Exception:
+            self.key_by_vendor = {}
+        old_vid = str(self.cfg.get("vendor_preset") or "custom")
+        old_key = str(self.cfg.get("api_key") or "").strip()
+        if old_key and old_vid not in self.key_by_vendor:
+            self.key_by_vendor[old_vid] = old_key
         self.enums = {}
         for key, spec in (self.schema.get("properties") or {}).items():
             if isinstance(spec, dict) and isinstance(spec.get("enum"), list):
@@ -2883,7 +2957,50 @@ class SettingsDialog:
         ttk.Button(bar, text="保存", style="Accent.TButton", command=self.save).pack(side="right")
         ttk.Button(bar, text="取消", command=self.close).pack(side="right", padx=(0, 8))
 
+        # API 主机/路径联动：空路径自动补 /chat/completions；粘贴完整地址自动拆分
+        self._updating_api = False
+        if "api_host" in self.vars:
+            self.vars["api_host"].trace_add("write", self._on_api_field_changed)
+        if "api_path" in self.vars:
+            self.vars["api_path"].trace_add("write", self._on_api_field_changed)
+        self._update_api_preview()
         self._select_page(0)
+
+    def _on_api_field_changed(self, *args):
+        if getattr(self, "_updating_api", False):
+            return
+        host = (self.vars.get("api_host").get() if "api_host" in self.vars else "") or ""
+        path = (self.vars.get("api_path").get() if "api_path" in self.vars else "") or ""
+        changed = False
+        if "/chat/completions" in host:
+            h, p = api_split(host.strip())
+            host, path = h, p
+            changed = True
+        elif host.strip() and not path.strip():
+            path = DEFAULT_API_PATH
+            changed = True
+        if changed:
+            self._updating_api = True
+            try:
+                if "api_host" in self.vars:
+                    self.vars["api_host"].set(host)
+                if "api_path" in self.vars:
+                    self.vars["api_path"].set(path)
+            finally:
+                self._updating_api = False
+        self._update_api_preview(host, path)
+
+    def _update_api_preview(self, host=None, path=None):
+        if "api_host" not in self.vars or "api_path" not in self.vars:
+            return
+        if host is None:
+            host = self.vars["api_host"].get()
+        if path is None:
+            path = self.vars["api_path"].get()
+        full = api_compose(host, path)
+        label = getattr(self, "api_preview_label", None)
+        if label is not None:
+            label.configure(text=("预览：" + full) if full else "预览：（填写 API 主机后自动补全 /chat/completions）")
 
     def _select_page(self, index):
         """左侧导航切换页面（仿 Win11 设置：选中项浅底 + 左侧强调条）。"""
@@ -2905,6 +3022,8 @@ class SettingsDialog:
         anchor = ttk.Label(parent, text=label, style="Card.TLabel")
         anchor.grid(row=row * 2, column=0, sticky="w", pady=(9, 0), padx=(0, 14))
         self.kinds[key] = kind
+        if kind == "hidden":
+            return
         value = self.cfg.get(key, DEFAULT_CONFIG.get(key))
         if kind == "bool":
             var = tk.BooleanVar(value=bool(value))
@@ -2986,15 +3105,44 @@ class SettingsDialog:
         if hint:
             ttk.Label(parent, text=hint, style="Hint.TLabel").grid(
                 row=row * 2 + 1, column=1, sticky="w", pady=(2, 4))
+        if key == "api_path":
+            self.api_preview_label = ttk.Label(parent, text="", style="Hint.TLabel")
+            self.api_preview_label.grid(row=row * 2 + 2, column=1, sticky="w", pady=(0, 4))
 
     def _apply_vendor(self):
-        """选厂商预设：填 endpoint / model / thinking_api；thinking_effort 保持用户当前选择（默认 off）。"""
+        """选厂商预设：填 API 主机/路径、model、thinking_api，并切换该厂商自己的 key。"""
         var = self.vars.get("vendor_preset")
         v = self.vendor_by_label.get(var.get()) if var is not None else None
-        if not v or v.get("id") == "custom":
+        if not v:
             return
-        if v.get("endpoint") and "endpoint" in self.vars:
-            self.vars["endpoint"].set(str(v["endpoint"]))
+        # 先把当前输入框里的 key 存回旧厂商，再载入新厂商的 key
+        old_id = str(self.cfg.get("vendor_preset") or "custom")
+        cur_cfg = dict(self.cfg)
+        # 以控件当前值计算旧 key（collect 前的原始字符串）
+        if "api_key" in self.vars:
+            self.key_by_vendor[old_id] = (self.vars["api_key"].get() or "").strip()
+        new_id = str(v.get("id"))
+        if "api_key" in self.vars:
+            self.vars["api_key"].set(str(self.key_by_vendor.get(new_id) or ""))
+        self.cfg["vendor_preset"] = new_id
+        if v.get("id") == "custom":
+            if "api_host" in self.vars:
+                self.vars["api_host"].set("")
+            if "api_path" in self.vars:
+                self.vars["api_path"].set("")
+            try:
+                self.status.configure(text="自定义：API 主机与 API 路径已清空；输入 API 主机后会自动补全 /chat/completions，点「保存」生效。")
+            except Exception:
+                pass
+            return
+        host = str(v.get("api_host") or "")
+        path = str(v.get("api_path") or "")
+        if not host and v.get("endpoint"):
+            host, path = api_split(v["endpoint"])
+        if "api_host" in self.vars:
+            self.vars["api_host"].set(host)
+        if "api_path" in self.vars:
+            self.vars["api_path"].set(path or "/chat/completions")
         models = [str(x) for x in (v.get("models") or []) if str(x)]
         if "model" in self.vars:
             w = self.widgets.get("model")
@@ -3187,7 +3335,7 @@ class SettingsDialog:
                     cfg[key] = parsed
             elif kind == "text":
                 cfg[key] = self._text_value(key)
-            elif kind in ("readonly", "int_readonly"):
+            elif kind in ("readonly", "int_readonly", "hidden"):
                 continue
             else:
                 val = (var.get() or "").strip() if var is not None else ""
@@ -3199,6 +3347,26 @@ class SettingsDialog:
                     v = self.vendor_by_label.get(val)
                     val = v["id"] if v else "custom"
                 cfg[key] = val
+        if "api_key_by_vendor" in self.kinds:
+            cur_vid = str(cfg.get("vendor_preset") or "custom")
+            cur_key = str(cfg.get("api_key") or "").strip()
+            if cur_key:
+                self.key_by_vendor[cur_vid] = cur_key
+            else:
+                self.key_by_vendor.pop(cur_vid, None)
+            cfg["api_key_by_vendor"] = json.dumps(self.key_by_vendor, ensure_ascii=False)
+        if "api_host" in self.vars or "api_path" in self.vars:
+            h = (self.vars["api_host"].get() or "").strip() if "api_host" in self.vars else ""
+            pp = (self.vars["api_path"].get() or "").strip() if "api_path" in self.vars else ""
+            if h and not pp:
+                pp = DEFAULT_API_PATH
+            if h and not h.startswith(("http://", "https://")):
+                problems.append("API 主机 需要 http:// 或 https:// 开头")
+            if pp and not pp.startswith("/"):
+                pp = "/" + pp
+            cfg["api_host"] = h
+            cfg["api_path"] = pp
+            cfg["endpoint"] = api_compose(h, pp)
         cfg["candidate_count"] = CANDIDATE_COUNT
         cfg["sentences_min"] = 1
         if "log_redact" in cfg:
@@ -4279,7 +4447,7 @@ def selftest(verbose=False):
     schema = load_schema()
     check("config.schema.json 可加载", schema is not None, find_resource("config.schema.json") or "未找到")
     required = set((schema or {}).get("required") or [])
-    check("配置字段数与契约一致（60）", len(DEFAULT_CONFIG) == 60, "实际 " + str(len(DEFAULT_CONFIG)))
+    check("配置字段数与契约一致（63）", len(DEFAULT_CONFIG) == 63, "实际 " + str(len(DEFAULT_CONFIG)))
     check("默认字段集合与 schema required 一致", set(DEFAULT_CONFIG) == required,
           "多出 " + str(sorted(set(DEFAULT_CONFIG) - required)) + " 缺少 " + str(sorted(required - set(DEFAULT_CONFIG))))
     props = (schema or {}).get("properties") or {}
@@ -4531,7 +4699,13 @@ def selftest(verbose=False):
             check("非法的键名被拒", True)
 
         # ---------- 10. 端点 / 请求体 ----------
-        check("默认 endpoint 合法", validate_endpoint(DEFAULT_CONFIG) == DEFAULT_CONFIG["endpoint"])
+        sample_ep = dict(DEFAULT_CONFIG, endpoint="http://127.0.0.1:8080/v1/chat/completions", api_host="", api_path="")
+        check("自定义默认 API 主机/路径/地址均为空", DEFAULT_CONFIG["vendor_preset"] == "custom" and DEFAULT_CONFIG["api_host"] == "" and DEFAULT_CONFIG["api_path"] == "" and DEFAULT_CONFIG["endpoint"] == "")
+        check("示例 endpoint 合法", validate_endpoint(sample_ep) == sample_ep["endpoint"])
+        check("API 主机空路径自动补全 /chat/completions", api_compose("https://api.deepseek.com", "") == "https://api.deepseek.com/chat/completions")
+        check("粘贴完整地址自动拆分为主机+路径", api_split("https://api.deepseek.com/v1/chat/completions") == ("https://api.deepseek.com/v1", "/chat/completions"))
+        _mig, _ = sanitize_config({"endpoint": "https://api.deepseek.com/v1/chat/completions", "api_key": ""})
+        check("旧配置迁移拆出主机与路径", _mig["api_host"] == "https://api.deepseek.com/v1" and _mig["api_path"] == "/chat/completions" and _mig["endpoint"] == "https://api.deepseek.com/v1/chat/completions")
         try:
             validate_endpoint(dict(DEFAULT_CONFIG, endpoint="ftp://x/y"))
             check("非 http(s) 被拒 MW-E105", False)
@@ -4550,7 +4724,7 @@ def selftest(verbose=False):
             check("allow_insecure_http=false 拦下非环回 http", exc.code == "MW-E105", exc.code)
         check("环回 http 永远允许", validate_endpoint(dict(DEFAULT_CONFIG, endpoint="http://127.0.0.1:8081/v1/chat/completions",
                                                           allow_insecure_http=False)).endswith("/v1/chat/completions"))
-        check("models_url 推导", models_url(DEFAULT_CONFIG) == "http://127.0.0.1:8080/v1/models", models_url(DEFAULT_CONFIG))
+        check("models_url 推导", models_url(sample_ep) == "http://127.0.0.1:8080/v1/models", models_url(sample_ep))
         check("models_url 8081 思考端口", models_url(dict(DEFAULT_CONFIG, endpoint="http://127.0.0.1:8081/v1/chat/completions")) ==
               "http://127.0.0.1:8081/v1/models", models_url(dict(DEFAULT_CONFIG, endpoint="http://127.0.0.1:8081/v1/chat/completions")))
         check("密钥直接用配置里那把", resolve_api_key(dict(DEFAULT_CONFIG, api_key="sk-cfg")) == "sk-cfg")
