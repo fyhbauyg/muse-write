@@ -105,7 +105,10 @@ class ReaderService : AccessibilityService() {
         val self = packageName
         fun accept(node: AccessibilityNodeInfo?) {
             val n = node ?: return
-            if (runCatching { n.packageName?.toString() }.getOrNull() == self) return
+            val pkg = runCatching { n.packageName?.toString() }.getOrNull()
+            if (pkg == self) return
+            // 系统界面/通知栏/输入法窗口里的「carrier」不是用户的编辑框：以前误把状态栏文字当上文、把候选往系统节点写
+            if (pkg == "com.android.systemui" || pkg == "com.android.inputmethod.latin") return
             if (out.any { it === n }) return
             out.add(n)
         }
@@ -210,6 +213,20 @@ class ReaderService : AccessibilityService() {
     }
 
     fun currentTarget(): Target? {
+        // 先看系统报告的「输入焦点」节点：微信等自绘输入框 (mmui::ChatInputField) 的 text 可能不暴露，
+        // 但节点本身仍是焦点输入控件，回填时可以尝试 ACTION_SET_TEXT / ACTION_PASTE。
+        val focus = runCatching { findFocus(AccessibilityNodeInfo.FOCUS_INPUT) }.getOrNull()
+        if (focus != null) {
+            val fp = runCatching { focus.packageName?.toString() ?: "" }.getOrDefault("")
+            val fc = runCatching { focus.className?.toString() ?: "" }.getOrDefault("")
+            if (fp.isNotEmpty() && fp != packageName && fp != "com.android.systemui") {
+                val looksInput = isEditableNode(focus) || fc.contains("Edit", true) || fc.contains("Input", true) || fc.contains("ChatInput", true)
+                if (looksInput) {
+                    logger().i("a11y", "target found(focus) pkg=" + fp + " class=" + fc + " len=" + runCatching { focus.text?.length ?: 0 }.getOrDefault(0))
+                    return toTarget(focus)
+                }
+            }
+        }
         val list = roots()
         var diagnostics = StringBuilder()
         for (root in list) {

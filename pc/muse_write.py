@@ -60,7 +60,7 @@ from datetime import datetime
 REPO_URL = "https://github.com/fyhbauyg/muse-write"
 APP_NAME = "灵感续"
 APP_ID = "MuseWrite"
-VERSION = "1.0.57"
+VERSION = "1.0.58"
 CONTRACT_VERSION = 1
 CANDIDATE_COUNT = 3
 USER_AGENT = "MuseWrite/1.0 (pc)"

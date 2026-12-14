@@ -189,20 +189,15 @@ class SettingsActivity : Activity() {
 
         // 触发
         root.addView(section("触发"))
-        switchField(root, "float_ball_enabled", "启用悬浮球 float_ball_enabled")
         spinnerField(root, "float_ball_tap_action", "点按悬浮球", listOf("generate", "panel"), listOf("直接生成三条", "只展开面板"))
         spinnerField(root, "float_ball_long_press_action", "长按悬浮球",
             listOf("custom_prompt", "style_picker"), listOf("弹自定义提示", "只换风格"))
-        switchField(root, "notification_enabled", "常驻通知栏按钮（总开关）")
-        // 入口多选：悬浮球（上面的开关）、顶部灵动岛胶囊、通知栏各快捷按钮可同时开启
+        // 入口多选：只选「用哪些入口」，不用逐项配按钮
         root.addView(section("悬浮入口（可多选）"))
-        root.addView(UiKit.label(this, "想从哪儿触发都行，可以同时开多个。通知栏按钮用的是安卓自带的常驻通知操作，不需要 Shizuku；灵动岛是顶部居中的小胶囊浮窗（普通应用改不了系统状态栏，这是视觉近似）。", 12f, UiKit.SUB))
-        checkField(root, "ui_island_enabled", "顶部灵动岛胶囊（显示状态；点按生成，长按进设置）")
-        checkField(root, "notif_action_generate", "通知栏按钮：生成三条")
-        checkField(root, "notif_action_style", "通知栏按钮：换一种文风")
-        checkField(root, "notif_action_panel", "通知栏按钮：打开 / 收起候选面板")
-        checkField(root, "notif_action_toggle", "通知栏按钮：显示 / 收起悬浮球")
-        checkField(root, "notif_action_settings", "通知栏按钮：打开设置")
+        root.addView(UiKit.label(this, "只选要用哪几种入口，可同时开多个。悬浮窗 = 悬浮球 + 候选面板；灵动岛 = 顶部胶囊（点按生成、长按设置）；通知栏 = 常驻通知上的生成/换文风/面板/设置按钮（安卓自带能力，不需要 Shizuku）。", 12f, UiKit.SUB))
+        checkField(root, "float_ball_enabled", "悬浮窗（悬浮球 + 候选面板）")
+        checkField(root, "ui_island_enabled", "灵动岛（顶部胶囊）")
+        checkField(root, "notification_enabled", "通知栏（常驻通知与快捷按钮）")
 
         // 日志
         root.addView(section("日志"))
@@ -365,12 +360,20 @@ class SettingsActivity : Activity() {
 
     private fun bindUiChecks() {
         val sp = getSharedPreferences("musewrite_ui", MODE_PRIVATE)
-        for ((key, cb) in uiChecks) cb.isChecked = sp.getBoolean(key, uiDefaults[key] ?: true)
+        for ((key, cb) in uiChecks) {
+            cb.isChecked = when (key) {
+                "float_ball_enabled", "notification_enabled" -> cfg.bool(key)
+                else -> sp.getBoolean(key, uiDefaults[key] ?: true)
+            }
+        }
     }
 
     private fun saveUiChecks() {
         val e = getSharedPreferences("musewrite_ui", MODE_PRIVATE).edit()
-        for ((key, cb) in uiChecks) e.putBoolean(key, cb.isChecked)
+        for ((key, cb) in uiChecks) {
+            if (key == "float_ball_enabled" || key == "notification_enabled") continue
+            e.putBoolean(key, cb.isChecked)
+        }
         e.apply()
     }
 
@@ -485,6 +488,8 @@ class SettingsActivity : Activity() {
     private fun saveAndExit() {
         val next = cfg.copyOf()
         collect(next)
+        uiChecks["float_ball_enabled"]?.let { next.put("float_ball_enabled", it.isChecked) }
+        uiChecks["notification_enabled"]?.let { next.put("notification_enabled", it.isChecked) }
         val error = ConfigValidator.validate(next)
         if (error != null) {
             toast(MwErrors.zh(error))
