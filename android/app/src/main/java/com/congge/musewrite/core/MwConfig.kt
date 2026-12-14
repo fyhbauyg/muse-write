@@ -182,9 +182,12 @@ object MwConfigStore {
         if ((cfg.str("api_host").isNotBlank() || cfg.str("api_path").isNotBlank())) {
             cfg.put("endpoint", ApiUrl.compose(cfg.str("api_host"), cfg.str("api_path")))
         }
-        if (!all.containsKey("api_key_by_vendor")) {
-            val oldKey = cfg.str("api_key").trim(); val vid = cfg.str("vendor_preset").ifBlank { "custom" }
-            cfg.put("api_key_by_vendor", if (oldKey.isBlank()) "{}" else org.json.JSONObject().put(vid, oldKey).toString())
+        // 多 Key：空/旧单 key 映射统一规范为 {vendor: [{key, remark, active}]}
+        val vid0 = cfg.str("vendor_preset").ifBlank { "custom" }
+        val normalized = KeyVault.normalize(if (all.containsKey("api_key_by_vendor")) cfg.str("api_key_by_vendor") else null, vid0, cfg.str("api_key").trim())
+        cfg.put("api_key_by_vendor", normalized)
+        if (all.containsKey("api_key_by_vendor") && cfg.str("api_key").isBlank()) {
+            cfg.put("api_key", KeyVault.activeKey(org.json.JSONObject(normalized), vid0))
         }
         return cfg
     }

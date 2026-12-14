@@ -76,6 +76,7 @@ class SettingsActivity : Activity() {
     private val apiKeyVault = org.json.JSONObject()
     private var lastVendorId = "custom"
     private var apiPreviewLabel: TextView? = null
+    private var keyListBox: LinearLayout? = null
 
     private lateinit var styleValues: List<String>
     private lateinit var styleLabels: List<String>
@@ -85,10 +86,10 @@ class SettingsActivity : Activity() {
         super.onCreate(savedInstanceState)
         cfg = MwConfigStore.load(this)
         lastVendorId = cfg.str("vendor_preset").ifBlank { "custom" }
-        runCatching { val srcObj = org.json.JSONObject(cfg.str("api_key_by_vendor").ifBlank { "{}" }); val ks = srcObj.keys(); while (ks.hasNext()) { val k = ks.next(); apiKeyVault.put(k, srcObj.optString(k, "")) } }
         runCatching {
-            val curKey = cfg.str("api_key").trim()
-            if (curKey.isNotEmpty() && !apiKeyVault.has(lastVendorId)) apiKeyVault.put(lastVendorId, curKey)
+            val srcObj = org.json.JSONObject(com.congge.musewrite.core.KeyVault.normalize(cfg.str("api_key_by_vendor"), lastVendorId, cfg.str("api_key")))
+            val ks = srcObj.keys()
+            while (ks.hasNext()) { val k = ks.next(); apiKeyVault.put(k, srcObj.get(k)) }
         }
         val pack = PromptPack.load(this)
         styleValues = pack.styleNames()
@@ -160,8 +161,18 @@ class SettingsActivity : Activity() {
         modelRow.addView(UiKit.button(this, "拉取列表", false) { fetchModels() })
 
         root.addView(modelRow)
-        // 每个厂商预设各自保存 Key：切换厂商自动载入对应 key，不会把旧厂商的 key 带过去
-        editField(root, "api_key", "API 密钥 api_key", "留空表示不用；各厂商分别保存", false, password = true)
+        // 多 Key 列表（当前厂商）：掩码展示 + 备注 + 使用/编辑/删除；切换厂商显示该厂商自己的列表
+        root.addView(UiKit.label(this, "API 密钥（当前厂商可存多把；点「使用」切换生效，密钥以掩码展示）", 12f, UiKit.SUB))
+        val keyBox = LinearLayout(this)
+        keyBox.orientation = LinearLayout.VERTICAL
+        keyBox.setPadding(0, UiKit.dp(this, 6f), 0, 0)
+        keyListBox = keyBox
+        root.addView(keyBox)
+        val addKeyRow = LinearLayout(this)
+        addKeyRow.orientation = LinearLayout.HORIZONTAL
+        addKeyRow.setPadding(0, UiKit.dp(this, 6f), 0, 0)
+        addKeyRow.addView(UiKit.button(this, "＋ 添加 API 密钥", false) { editKeyDialog(null) })
+        root.addView(addKeyRow)
         switchField(root, "allow_insecure_http", "允许明文 http:// 连接（不只是本机）")
         root.addView(UiKit.label(this, "说明：默认只放行 127.0.0.1 这类本机地址；模型服务在局域网其它机器上（例如 192.168.x.x）时需要打开这一项。", 12f, UiKit.SUB))
         // 测试连接属于连接配置，放在「连接」区
@@ -402,6 +413,103 @@ class SettingsActivity : Activity() {
         return sp
     }
 
+    private data class KeyDraft(val key: String, val remark: String, val active: Boolean)
+
+    /** 当前厂商的 Key 列表：掩码 Key | 备注 | 使用/当前 | 编辑 | 删除（参考 DeepSeek 开放平台密钥列表）。 */
+    private fun renderKeyRows() {
+        val box = keyListBox ?: return
+        box.removeAllViews()
+        val vid = lastVendorId
+        val list = com.congge.musewrite.core.KeyVault.entries(apiKeyVault, vid)
+        if (list.isEmpty()) {
+            box.addView(UiKit.label(this, "还没有 API Key，点下面「添加 API 密钥」。", 12f, UiKit.SUB))
+            return
+        }
+        for ((idx, e) in list.withIndex()) {
+            val card = LinearLayout(this)
+            card.orientation = LinearLayout.VERTICAL
+            card.setPadding(UiKit.dp(this, 10f), UiKit.dp(this, 8f), UiKit.dp(this, 10f), UiKit.dp(this, 8f))
+            card.background = UiKit.round(UiKit.CARD, 10f, UiKit.STROKE, 1f)
+            val lp = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+            lp.bottomMargin = UiKit.dp(this, 6f)
+            card.layoutParams = lp
+            val top = LinearLayout(this); top.orientation = LinearLayout.HORIZONTAL; top.gravity = Gravity.CENTER_VERTICAL
+            val masked = UiKit.label(this, com.congge.musewrite.core.KeyVault.mask(e.key), 14f, UiKit.INK)
+            top.addView(masked, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            if (e.active) top.addView(UiKit.label(this, "● 当前使用", 12f, UiKit.ACCENT))
+            else top.addView(UiKit.button(this, "使用", false) { setActiveKey(idx) })
+            card.addView(top)
+            val remark = UiKit.label(this, "备注：" + com.congge.musewrite.core.KeyVault.displayRemark(e.remark), 12f, UiKit.SUB)
+            remark.setPadding(0, UiKit.dp(this, 4f), 0, UiKit.dp(this, 4f))
+            card.addView(remark)
+            val btns = LinearLayout(this); btns.orientation = LinearLayout.HORIZONTAL
+            btns.addView(UiKit.button(this, "编辑", false) { editKeyDialog(idx) })
+            btns.addView(UiKit.spacer(this, 8f))
+            btns.addView(UiKit.button(this, "删除", false) { deleteKeyDialog(idx) })
+            card.addView(btns)
+            box.addView(card)
+        }
+    }
+
+    private fun setActiveKey(index: Int) {
+        val vid = lastVendorId
+        val list = com.congge.musewrite.core.KeyVault.entries(apiKeyVault, vid)
+        val updated = list.mapIndexed { i, e -> e.copy(active = i == index) }.toMutableList()
+        com.congge.musewrite.core.KeyVault.save(apiKeyVault, vid, updated)
+        renderKeyRows()
+    }
+
+    private fun editKeyDialog(index: Int?) {
+        val vid = lastVendorId
+        val list = com.congge.musewrite.core.KeyVault.entries(apiKeyVault, vid).toMutableList()
+        val existing = if (index != null) list.getOrNull(index) else null
+        val box = LinearLayout(this); box.orientation = LinearLayout.VERTICAL
+        val pad = UiKit.dp(this, 20f); box.setPadding(pad, UiKit.dp(this, 8f), pad, 0)
+        val keyInput = EditText(this).apply {
+            hint = "API Key（完整粘贴，保存后只显示掩码）"
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+            setText(existing?.key ?: "")
+        }
+        box.addView(UiKit.label(this, "API Key", 12f, UiKit.SUB)); box.addView(keyInput)
+        val remarkInput = EditText(this).apply {
+            hint = "备注，例如：默认项目 / 小号 / 备用"
+            inputType = android.text.InputType.TYPE_CLASS_TEXT
+            setText(existing?.remark ?: "")
+        }
+        val rmLabel = UiKit.label(this, "备注", 12f, UiKit.SUB); rmLabel.setPadding(0, UiKit.dp(this, 10f), 0, 0)
+        box.addView(rmLabel); box.addView(remarkInput)
+        val dlg = AlertDialog.Builder(this).setTitle(if (index == null) "添加 API 密钥" else "编辑 API 密钥")
+            .setView(box).setPositiveButton("保存", null).setNegativeButton("取消", null).create()
+        dlg.show()
+        dlg.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+            val k = keyInput.text?.toString()?.trim().orEmpty()
+            val r = remarkInput.text?.toString()?.trim().orEmpty()
+            if (k.isEmpty()) { toast("请填写 API Key"); return@setOnClickListener }
+            if (index == null) {
+                val hasActive = list.any { it.active }
+                list.add(com.congge.musewrite.core.ApiKeyEntry(k, r, !hasActive))
+            } else if (existing != null) {
+                list[index] = com.congge.musewrite.core.ApiKeyEntry(k, r, existing.active)
+            }
+            com.congge.musewrite.core.KeyVault.save(apiKeyVault, vid, list)
+            renderKeyRows(); dlg.dismiss()
+        }
+    }
+
+    private fun deleteKeyDialog(index: Int) {
+        val vid = lastVendorId
+        val list = com.congge.musewrite.core.KeyVault.entries(apiKeyVault, vid).toMutableList()
+        val e = list.getOrNull(index) ?: return
+        AlertDialog.Builder(this).setTitle("删除 API 密钥")
+            .setMessage("确定删除 " + com.congge.musewrite.core.KeyVault.mask(e.key) + "（" + com.congge.musewrite.core.KeyVault.displayRemark(e.remark) + "）？")
+            .setPositiveButton("删除") { _, _ ->
+                list.removeAt(index)
+                if (list.isNotEmpty() && list.none { it.active }) list[0] = list[0].copy(active = true)
+                com.congge.musewrite.core.KeyVault.save(apiKeyVault, vid, list)
+                renderKeyRows()
+            }.setNegativeButton("取消", null).show()
+    }
+
     private fun wireApiAutocomplete(hostInput: EditText, pathInput: EditText, preview: TextView) {
         fun refresh() {
             if (updatingApi) return
@@ -441,13 +549,10 @@ class SettingsActivity : Activity() {
 
     private fun applyVendorPreset(position: Int) {
         val v = vendors.getOrNull(position) ?: return
-        // 切换前先把当前输入框里的 key 存回旧厂商，再载入新厂商的 key
-        val curKey = edits["api_key"]?.text?.toString()?.trim().orEmpty()
-        if (curKey.isNotEmpty()) runCatching { apiKeyVault.put(lastVendorId, curKey) }
-        else runCatching { apiKeyVault.remove(lastVendorId) }
+        // 密钥池已按厂商独立存放；这里只切换当前厂商并刷新密钥列表
         val newId = v.id
         lastVendorId = newId
-        runCatching { edits["api_key"]?.setText(apiKeyVault.optString(newId, "")) }
+        renderKeyRows()
         updatingApi = true
         try {
             if (v.id == "custom") {
@@ -554,6 +659,8 @@ class SettingsActivity : Activity() {
         apiPreviewLabel?.text = com.congge.musewrite.core.ApiUrl.compose(cfg.str("api_host"), cfg.str("api_path")).let {
             if (it.isBlank()) "预览：（填写 API 主机后自动补全 /chat/completions）" else "预览：$it"
         }
+        lastVendorId = cfg.str("vendor_preset").ifBlank { "custom" }
+        renderKeyRows()
     }
 
     private fun collect(cfg: MwConfig) {
@@ -586,13 +693,16 @@ class SettingsActivity : Activity() {
         if (path.isNotEmpty() && !path.startsWith("/")) path = "/$path"
         cfg.put("api_host", host); cfg.put("api_path", path)
         cfg.put("endpoint", com.congge.musewrite.core.ApiUrl.compose(host, path))
-        // 多 key：把当前厂商的 key 存回自己的格，不覆盖其他厂商
+        // 多 Key：池里已按厂商隔离保存；api_key 始终取当前厂商标为「当前使用」的那一把
         val vid = cfg.str("vendor_preset").ifBlank { "custom" }
-        val activeKey = edits["api_key"]?.text?.toString()?.trim().orEmpty()
-        runCatching {
-            if (activeKey.isNotEmpty()) apiKeyVault.put(vid, activeKey) else apiKeyVault.remove(vid)
-            cfg.put("api_key_by_vendor", apiKeyVault.toString())
-        }
+        val listNow = com.congge.musewrite.core.KeyVault.entries(apiKeyVault, vid)
+        val picked = listNow.firstOrNull { it.active } ?: listNow.firstOrNull()
+        if (picked != null && listNow.none { it.active }) {
+            val fixed = listNow.mapIndexed { i, e -> e.copy(active = i == 0) }
+            com.congge.musewrite.core.KeyVault.save(apiKeyVault, vid, fixed)
+            cfg.put("api_key", picked.key)
+        } else cfg.put("api_key", picked?.key ?: "")
+        cfg.put("api_key_by_vendor", apiKeyVault.toString())
         cfg.put("candidate_count", 3)
         cfg.put("schema_version", 1)
     }
