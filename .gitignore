@@ -42,3 +42,6 @@ pc/build_onedir/
 installer/payload.zip
 installer/payload_exe/
 
+
+installer/stub.exe
+
