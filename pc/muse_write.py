@@ -60,7 +60,7 @@ from datetime import datetime
 REPO_URL = "https://github.com/fyhbauyg/muse-write"
 APP_NAME = "灵感续"
 APP_ID = "MuseWrite"
-VERSION = "1.0.52"
+VERSION = "1.0.53"
 CONTRACT_VERSION = 1
 CANDIDATE_COUNT = 3
 USER_AGENT = "MuseWrite/1.0 (pc)"
@@ -451,8 +451,8 @@ PSYCH_LABELS = {
     "free": "心理自由（可以大段内心独白）",
 }
 CONTEXT_SOURCE_LABELS = {
-    "auto": "自动：选中文字 → 剪贴板 → 文件",
-    "accessibility": "只要选中文字（复制选区）",
+    "auto": "自动：选中文字 / 输入框全文 → 文件",
+    "accessibility": "只要输入框（选区或整段文字）",
     "clipboard": "只要剪贴板（先复制再生成）",
     "file": "只要文件（下面选的那个）",
 }
@@ -1535,7 +1535,12 @@ if IS_WIN:
 def get_foreground_window():
     if not IS_WIN:
         return 0
-    return int(user32.GetForegroundWindow() or 0)
+    try:
+        u = ctypes.windll.user32
+        u.GetForegroundWindow.restype = ctypes.c_void_p
+        return int(u.GetForegroundWindow() or 0)
+    except Exception:
+        return 0
 
 
 def window_alive(hwnd):
@@ -1712,7 +1717,9 @@ def clipboard_sequence_number():
     if not IS_WIN:
         return 0
     try:
-        return int(USER32.GetClipboardSequenceNumber())
+        u = ctypes.windll.user32
+        u.GetClipboardSequenceNumber.restype = wintypes.DWORD
+        return int(u.GetClipboardSequenceNumber())
     except Exception:
         return 0
 
@@ -1757,6 +1764,126 @@ def capture_selection(log=None, timeout_ms=900):
     if log:
         log.info("capture", "hwnd=%s method=%s %s" % (hex(hwnd) if hwnd else "0", method, log.context_brief(text)))
     return text, hwnd
+
+
+IGNORED_FOREGROUND_CLASSES = {
+    "Shell_TrayWnd", "Shell_SecondaryTrayWnd", "Progman", "WorkerW", "MultitaskingViewFrame",
+    "ForegroundStaging", "Windows.UI.Core.CoreWindow", "ApplicationFrameWindow_Taskbar", "TkTopLevel",
+}
+
+
+def _win_api():
+    u = ctypes.windll.user32
+    try:
+        u.GetForegroundWindow.restype = ctypes.c_void_p
+        u.GetWindowThreadProcessId.argtypes = [ctypes.c_void_p, ctypes.POINTER(wintypes.DWORD)]
+        u.GetWindowThreadProcessId.restype = wintypes.DWORD
+        u.GetClassNameW.argtypes = [ctypes.c_void_p, wintypes.LPWSTR, ctypes.c_int]
+        u.GetClassNameW.restype = ctypes.c_int
+        u.IsWindow.argtypes = [ctypes.c_void_p]
+        u.IsWindow.restype = wintypes.BOOL
+        u.IsIconic.argtypes = [ctypes.c_void_p]
+        u.IsIconic.restype = wintypes.BOOL
+        u.ShowWindow.argtypes = [ctypes.c_void_p, ctypes.c_int]
+        u.BringWindowToTop.argtypes = [ctypes.c_void_p]
+        u.SetForegroundWindow.argtypes = [ctypes.c_void_p]
+        u.AttachThreadInput.argtypes = [wintypes.DWORD, wintypes.DWORD, wintypes.BOOL]
+        u.GetWindowTextLengthW.argtypes = [ctypes.c_void_p]
+        u.GetWindowTextW.argtypes = [ctypes.c_void_p, wintypes.LPWSTR, ctypes.c_int]
+    except Exception:
+        pass
+    return u
+
+
+def window_class_name(hwnd):
+    try:
+        buf = ctypes.create_unicode_buffer(256)
+        _win_api().GetClassNameW(ctypes.c_void_p(int(hwnd)), buf, 256)
+        return buf.value
+    except Exception:
+        return ""
+
+
+def window_pid(hwnd):
+    try:
+        pid = wintypes.DWORD(0)
+        _win_api().GetWindowThreadProcessId(ctypes.c_void_p(int(hwnd)), ctypes.byref(pid))
+        return int(pid.value)
+    except Exception:
+        return 0
+
+
+def refocus_window(hwnd):
+    """把焦点还给刚才的编辑窗口（点悬浮球/托盘后前台可能变成任务栏或我们自己）。"""
+    if not IS_WIN or not hwnd:
+        return False
+    u = _win_api()
+    try:
+        if not u.IsWindow(ctypes.c_void_p(int(hwnd))):
+            return False
+        if int(u.GetForegroundWindow() or 0) == int(hwnd):
+            return True
+        cur_tid = int(kernel32.GetCurrentThreadId())
+        target_tid = int(u.GetWindowThreadProcessId(ctypes.c_void_p(int(hwnd)), None) or 0)
+        attached = False
+        if cur_tid and target_tid and cur_tid != target_tid:
+            attached = bool(u.AttachThreadInput(cur_tid, target_tid, True))
+        try:
+            ctypes.windll.user32.keybd_event(0x12, 0, 0, 0)
+            ctypes.windll.user32.keybd_event(0x12, 0, 2, 0)
+        except Exception:
+            pass
+        if u.IsIconic(ctypes.c_void_p(int(hwnd))):
+            u.ShowWindow(ctypes.c_void_p(int(hwnd)), 9)
+        u.BringWindowToTop(ctypes.c_void_p(int(hwnd)))
+        u.SetForegroundWindow(ctypes.c_void_p(int(hwnd)))
+        time.sleep(0.12)
+        if attached:
+            u.AttachThreadInput(cur_tid, target_tid, False)
+        return int(u.GetForegroundWindow() or 0) == int(hwnd)
+    except Exception:
+        return False
+
+
+def copy_text_from_window(hwnd, select_all=False, log=None, timeout_ms=800):
+    """从指定窗口复制文字：先 Ctrl+C 取选区；select_all=True 时 Ctrl+A→Ctrl+C 取整段，再用→把光标收回到文末。
+    全程不破坏用户剪贴板（读完还原）。"""
+    if not IS_WIN:
+        return ""
+    ok_focus = refocus_window(hwnd) if hwnd else True
+    before = clipboard_get_text()
+    before_seq = clipboard_sequence_number()
+    text = ""
+    try:
+        if select_all:
+            send_ctrl(0x41)   # VK_A
+            time.sleep(0.07)
+        send_ctrl(VK_C)
+        deadline = time.time() + max(0.15, timeout_ms / 1000.0)
+        while time.time() < deadline:
+            time.sleep(0.04)
+            cur_seq = clipboard_sequence_number()
+            current = clipboard_get_text()
+            if current and (cur_seq != before_seq or current != before):
+                text = current
+                break
+    finally:
+        if select_all:
+            try:
+                press_combo([], 0x27)   # VK_RIGHT：把全选折叠到文末，避免之后粘贴覆盖整篇
+                time.sleep(0.05)
+            except Exception:
+                pass
+        if before and before != text:
+            try:
+                clipboard_set_text(before)
+            except Exception:
+                pass
+    if log:
+        log.info("capture", "copy hwnd=%s focus=%s mode=%s %s chars=%d" % (
+            hex(int(hwnd)) if hwnd else "0", "ok" if ok_focus else "fail",
+            "all" if select_all else "selection", log.context_brief(text), len(text)))
+    return text
 
 
 def pointer_pos():
@@ -2215,7 +2342,9 @@ class Overlay:
             else:
                 entry["text"].configure(text="（这条空着，点「换一批」再来）", fg=self.MUTED)
         badge = " · 降级补足" if res.get("degraded") else ""
-        self.meta_label.configure(text="%s · 用时 %.1f 秒%s" % (style_label_zh(res.get("style")), float(res.get("elapsed_ms") or 0) / 1000.0, badge), fg=self.MUTED)
+        src = str(res.get("source_label") or "")
+        src_txt = (" · 上文：" + src) if src else ""
+        self.meta_label.configure(text="%s · 用时 %.1f 秒%s%s" % (style_label_zh(res.get("style")), float(res.get("elapsed_ms") or 0) / 1000.0, badge, src_txt), fg=self.MUTED)
         self.status_label.configure(text="点一张卡片直接回填；↑↓ 选、Enter 确认；右键只复制。")
         self.hint_label.configure(text="")
         self.select(0, repaint=False)
@@ -2272,7 +2401,7 @@ FIELD_TABS = [
         ("max_tokens", "最大 tokens", "int", "32 ~ 2048，三条候选实测 200 以内"),
         ("context_chars", "上文长度", "int", "从光标前最多取多少字，100 ~ 4000"),
         ("context_mode", "取上文方式", "enum", "当前只有 cursor_prefix（光标前文本）"),
-        ("context_source", "从哪儿取上文", "enum", "自动＝选中文字→剪贴板→文件；也可只用剪贴板或只用文件"),
+        ("context_source", "从哪儿取上文", "enum", "自动＝选中文字 / 当前输入框整段 → 文件；剪贴板需单独选「只要剪贴板」"),
         ("context_file", "上文文件（txt / md / docx）", "file", "「从哪儿取上文」选「只要文件」或自动兜底时读它"),
         ("person_view", "人称与视角", "enum", "自由度 1：谁在说。自动＝跟随文风预设；第三人称客观＝只写外部动作，谁的心理都不写"),
         ("psych", "心理描写", "enum", "自由度 2：能不能写心里想什么。自动＝跟随文风预设"),
@@ -3215,11 +3344,32 @@ class MuseWriteApp:
         self.context = ""
         self.result = None
         self.root.after(40, self._pump)
+        self.last_editor_hwnd = 0
+        self.last_source_label = ""
+        try:
+            self.root.after(260, self._track_foreground)
+        except Exception:
+            pass
         errors = self.register_hotkeys()
         if errors:
             self.root.after(900, lambda: self._warn_hotkeys(errors))
 
     # ---- 基础设施 ----
+    def _track_foreground(self):
+        """持续记住最后一个不是本程序/任务栏的前台窗口，供取材时定位真正的编辑窗口。"""
+        try:
+            h = get_foreground_window()
+            if h and window_pid(h) != os.getpid():
+                cls = window_class_name(h)
+                if cls and cls not in IGNORED_FOREGROUND_CLASSES:
+                    self.last_editor_hwnd = h
+        except Exception:
+            pass
+        try:
+            self.root.after(220, self._track_foreground)
+        except Exception:
+            pass
+
     def post(self, callback):
         self.queue.put(callback)
 
@@ -3300,15 +3450,28 @@ class MuseWriteApp:
             pass
 
     # ---- 生成 ----
+    def _pick_editor_hwnd(self):
+        """挑出真正要取材的编辑窗口：优先用后台持续记下的「最后一个非本程序的前台窗口」。"""
+        last = int(getattr(self, "last_editor_hwnd", 0) or 0)
+        if last and window_alive(last):
+            return last
+        fg = get_foreground_window()
+        if fg and window_pid(fg) != os.getpid() and window_class_name(fg) not in IGNORED_FOREGROUND_CLASSES:
+            return fg
+        return 0
+
     def gather_context(self):
-        """按「从哪儿取上文」取材：选中文字（复制选区）/ 剪贴板 / 文件；自动模式按 选区→剪贴板→文件 兜底。"""
+        """按「从哪儿取上文」取材：输入框（选区或整段文字）/ 剪贴板 / 文件。
+        自动 = 选中文字 → 当前输入框整段 → 指定文件；剪贴板只在明确选择「只要剪贴板」时使用（避免拿到过期剪贴板）。"""
         src = str(self.cfg.get("context_source") or "auto")
         log = getattr(self, "log", None)
+        self.last_source_label = "未知"
         if src == "file":
             try:
                 text = read_context_file(self.cfg.get("context_file"))
+                self.last_source_label = "指定文件"
                 if log:
-                    log.info("capture", "source=file chars=" + str(len(text)))
+                    log.info("capture", "source=file chars=%d %s" % (len(text), log.context_brief(text)))
                 return text, get_foreground_window()
             except Exception as exc:
                 if log:
@@ -3316,28 +3479,39 @@ class MuseWriteApp:
                 return "", get_foreground_window()
         if src == "clipboard":
             text = clipboard_get_text() or ""
+            self.last_source_label = "剪贴板"
             if log:
-                log.info("capture", "source=clipboard chars=" + str(len(text)))
+                log.info("capture", "source=clipboard chars=%d %s" % (len(text), log.context_brief(text)))
             return text, get_foreground_window()
-        # auto / accessibility：先尝试取当前选区（capture_selection 会还原用户剪贴板）
-        text, hwnd = capture_selection(self.log)
-        if src == "accessibility":
-            return text, hwnd
-        if len((text or "").strip()) < 4 and src == "auto":
-            clip = clipboard_get_text() or ""
-            if len(clip.strip()) >= 4:
-                if log:
-                    log.info("capture", "source=clipboard(fallback) chars=" + str(len(clip)))
-                return clip, get_foreground_window()
-            try:
-                ftext = read_context_file(self.cfg.get("context_file"))
-                if len(ftext.strip()) >= 4:
-                    if log:
-                        log.info("capture", "source=file(fallback) chars=" + str(len(ftext)))
-                    return ftext, get_foreground_window()
-            except Exception:
-                pass
-        return text, hwnd
+        hwnd = self._pick_editor_hwnd()
+        text = ""
+        if hwnd:
+            # 1) 先看有没有选中文字
+            text = copy_text_from_window(hwnd, select_all=False, log=log)
+            if len((text or "").strip()) >= 2:
+                self.last_source_label = "输入框"
+            else:
+                # 2) 没选中（或只选了一个字）→ 取当前输入框整段文字
+                full = copy_text_from_window(hwnd, select_all=True, log=log)
+                if len((full or "").strip()) >= 2:
+                    text = full
+                    self.last_source_label = "输入框"
+        if len((text or "").strip()) < 2:
+            # 3) 输入框拿不到 → 用指定文件兜底（仅自动模式）
+            if src == "auto":
+                try:
+                    ftext = read_context_file(self.cfg.get("context_file"))
+                    if len((ftext or "").strip()) >= 2:
+                        self.last_source_label = "指定文件"
+                        if log:
+                            log.info("capture", "source=file(fallback) chars=%d" % len(ftext))
+                        return ftext, hwnd or get_foreground_window()
+                except Exception:
+                    pass
+            self.last_source_label = "未取到"
+        if log:
+            log.info("capture", "gather done source=%s chars=%d" % (self.last_source_label, len(text or "")))
+        return text, hwnd or get_foreground_window()
 
     def generate(self, custom_prompt=""):
         if self.worker is not None and self.worker.is_alive():
@@ -3382,6 +3556,10 @@ class MuseWriteApp:
         self.generate()
 
     def on_result(self, res):
+        try:
+            res["source_label"] = getattr(self, "last_source_label", "")
+        except Exception:
+            pass
         self.result = res
         if not res.get("ok"):
             partial = res.get("partial") or []
