@@ -228,29 +228,36 @@ class FloatBallService : Service() {
 
     @android.annotation.TargetApi(36)
     private fun applyLiveStyle(b: Notification.Builder) {
-        // Android 16 Live Updates：把带进度的 promoted ongoing 通知交给系统渲染成状态栏/锁屏/灵动岛实时活动
-        val ps = Notification.ProgressStyle()
-        ps.setStyledByProgress(true)
-        ps.setProgressIndeterminate(liveIndeterminate)
-        runCatching { ps.setProgress(liveProgress.coerceIn(0, 100)) }
-        b.setStyle(ps)
-        runCatching { b.setShortCriticalText(liveShort) }
-        b.setOngoing(true)
-        b.setCategory(Notification.CATEGORY_PROGRESS)
-        // 部分 SDK 36 stub 未公开此方法，运行时存在则调用并记录
-        for (name in listOf("setRequestPromotedOngoing", "setPromotedOngoing")) {
-            val found = runCatching {
-                val m = b.javaClass.getMethod(name, java.lang.Boolean.TYPE)
-                m.invoke(b, java.lang.Boolean.TRUE)
-                true
-            }.getOrDefault(false)
-            log.i("ui", "live-promote " + name + " found=" + found)
+        // 照 DSH Go LiveActivity.kt：
+        // 1) Android 16 QPR1+ 用 Bundle 布尔 extra "android.requestPromotedOngoing"（不是反射方法调用）
+        // 2) 进行中的实时活动用 ProgressStyle + 单个 Segment 颜色轨道 + indeterminate；空闲/结束用 BigTextStyle + shortCriticalText
+        // 3) HyperOS 额外套 miui.focus.param 模板（XiaomiFocus，需系统 canShowFocus 放行）
+        val color = android.graphics.Color.parseColor("#2F6F5B")
+        val extras = Bundle().apply { putBoolean("android.requestPromotedOngoing", true) }
+        b.addExtras(extras)
+        if (liveIndeterminate) {
+            val seg = Notification.ProgressStyle.Segment(1).setColor(color)
+            runCatching {
+                b.setStyle(Notification.ProgressStyle()
+                    .setProgressSegments(listOf(seg))
+                    .setProgressIndeterminate(true))
+            }.onFailure { log.w("ui", "ProgressStyle failed " + (it.message ?: "")) }
+            b.setCategory(Notification.CATEGORY_PROGRESS)
+            // 兜底：个别 ROM 不认识 Segment 重载时仍保留经典不确定进度
+            runCatching { b.setProgress(0, 0, true) }
+        } else {
+            runCatching { b.setStyle(Notification.BigTextStyle().bigText("$liveText　$liveShort")) }
+            b.setCategory(Notification.CATEGORY_STATUS)
         }
+        runCatching { b.setShortCriticalText(liveShort) }
+        val icon = Icon.createWithResource(this, R.drawable.ic_stat_notify)
+        val xiaomi = com.congge.musewrite.service.XiaomiFocus.allowed(this)
+        if (xiaomi) runCatching { com.congge.musewrite.service.XiaomiFocus.apply(this, b, liveTitle, liveText, liveShort, icon) }
         val canPost = runCatching {
             val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
             nm.javaClass.getMethod("canPostPromotedNotifications").invoke(nm)
         }.getOrNull()
-        log.i("ui", "live-style api36 applied progress=" + liveProgress + " indeterminate=" + liveIndeterminate + " canPostPromoted=" + canPost)
+        log.i("ui", "live-activity extras=1 indeterminate=" + liveIndeterminate + " xiaomiFocus=" + xiaomi + " canPostPromoted=" + canPost)
     }
 
     private fun buildNotification(): Notification {
@@ -268,12 +275,14 @@ class FloatBallService : Service() {
             .setOnlyAlertOnce(true)
             .setShowWhen(false)
         val wantIsland = uiPrefs().getBoolean("ui_island_enabled", true)
-        if (android.os.Build.VERSION.SDK_INT >= 36) {
-            if (wantIsland) {
+        if (wantIsland) {
+            if (android.os.Build.VERSION.SDK_INT >= 36) {
                 runCatching { applyLiveStyle(b) }.onFailure { log.w("ui", "live style failed " + (it.message ?: "")) }
+            } else {
+                if (liveIndeterminate) b.setProgress(0, 0, true)
+                // 低版本 HyperOS 焦点通知同样可用
+                runCatching { com.congge.musewrite.service.XiaomiFocus.apply(this, b, liveTitle, liveText, liveShort, icon) }
             }
-        } else if (wantIsland && liveIndeterminate) {
-            b.setProgress(0, 0, true)
         }
         if (cfg.notificationEnabled) {
             val up = uiPrefs()
