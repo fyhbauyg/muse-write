@@ -24,8 +24,8 @@ android {
         applicationId = "com.wiwi.musewrite"
         minSdk = 26
         targetSdk = 34
-        versionCode = 58
-        versionName = "1.0.58"
+        versionCode = 59
+        versionName = "1.0.59"
         vectorDrawables.useSupportLibrary = false
     }
 
