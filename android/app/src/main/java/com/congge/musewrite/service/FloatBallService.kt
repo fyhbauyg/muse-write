@@ -66,7 +66,7 @@ class FloatBallService : Service() {
     const val ACTION_OPEN_SETTINGS = "com.congge.musewrite.action.OPEN_SETTINGS"
     const val ACTION_CLIPBOARD_RESULT = "com.congge.musewrite.action.CLIPBOARD_RESULT"
 
-        private const val CHANNEL_ID = "musewrite_ball"
+        private const val CHANNEL_ID = "musewrite_live_v2"
         private const val NOTIF_ID = 1001
 
         @Volatile
@@ -209,7 +209,7 @@ class FloatBallService : Service() {
             val ch = NotificationChannel(
                 CHANNEL_ID,
                 getString(R.string.notif_channel_name),
-                NotificationManager.IMPORTANCE_LOW,
+                NotificationManager.IMPORTANCE_DEFAULT,
             )
             ch.description = getString(R.string.notif_channel_desc)
             nm.createNotificationChannel(ch)
@@ -237,13 +237,20 @@ class FloatBallService : Service() {
         runCatching { b.setShortCriticalText(liveShort) }
         b.setOngoing(true)
         b.setCategory(Notification.CATEGORY_PROGRESS)
-        // 部分 SDK 36 stub 未公开此方法，运行时存在则调用
+        // 部分 SDK 36 stub 未公开此方法，运行时存在则调用并记录
         for (name in listOf("setRequestPromotedOngoing", "setPromotedOngoing")) {
-            runCatching {
+            val found = runCatching {
                 val m = b.javaClass.getMethod(name, java.lang.Boolean.TYPE)
                 m.invoke(b, java.lang.Boolean.TRUE)
-            }
+                true
+            }.getOrDefault(false)
+            log.i("ui", "live-promote " + name + " found=" + found)
         }
+        val canPost = runCatching {
+            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            nm.javaClass.getMethod("canPostPromotedNotifications").invoke(nm)
+        }.getOrNull()
+        log.i("ui", "live-style api36 applied progress=" + liveProgress + " indeterminate=" + liveIndeterminate + " canPostPromoted=" + canPost)
     }
 
     private fun buildNotification(): Notification {
@@ -952,8 +959,31 @@ class FloatBallService : Service() {
         }
         val res = reader.writeBack(c.text, cfg.appendAtCursor)
         log.i("insert", "mode=" + res.mode + " ok=" + res.ok + " code=" + res.code)
+        if (res.ok) {
+            Toast.makeText(this, res.message, Toast.LENGTH_SHORT).show()
+            removePanel()
+            return
+        }
+        // 微信等自绘输入框拒绝无障碍写入：候选已在剪贴板里，用特权通道（Shizuku / su）向当前焦点输入框发粘贴键
+        if (res.mode == "clipboard") {
+            reader.copyToClipboard(c.text)
+            log.i("insert", "a11y write failed -> privileged KEYCODE_PASTE(279)")
+            scope.launch {
+                val r = runCatching {
+                    com.congge.musewrite.priv.BridgeManager.get(this@FloatBallService).inputKeyEvent(279)
+                }.getOrNull()
+                val ok = r != null && r.exitCode == 0 && !r.stderr.contains("denied", ignoreCase = true)
+                log.i("insert", "priv_paste keyevent=279 exit=" + (r?.exitCode ?: -1) + " stderr=" + (r?.stderr ?: "").take(80) + " ok=" + ok)
+                if (ok) {
+                    Toast.makeText(this@FloatBallService, "已通过特权通道粘贴", Toast.LENGTH_SHORT).show()
+                    removePanel()
+                } else {
+                    Toast.makeText(this@FloatBallService, "特权通道粘贴未成功，候选已复制到剪贴板", Toast.LENGTH_LONG).show()
+                }
+            }
+            return
+        }
         Toast.makeText(this, res.message, Toast.LENGTH_SHORT).show()
-        if (res.ok) removePanel()
     }
 
     private fun copyOnly(text: String) {
