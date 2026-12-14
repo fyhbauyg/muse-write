@@ -138,7 +138,7 @@ class MainActivity : Activity() {
             this,
             "· 无障碍服务负责读光标前上文、把选中的候选写回输入框。\n" +
                 "· 特权通道（Shizuku/Sui 或 su）只用于重启无障碍、keyevent 这类辅助，不参与中文回填。\n" +
-                "· Sui 授权：拨号盘输入 *#*#784784#*#* 打开 Sui 管理界面，给「灵感续」允许 root。",
+                "· Shizuku/Sui 授权在启动时自动申请；有 root 时自动走 su，无需手动操作。",
             12f,
             UiKit.SUB,
         )
@@ -175,9 +175,6 @@ class MainActivity : Activity() {
         val value = UiKit.label(this, "检测中…", 13f, UiKit.INK)
         row.addView(value, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
         privText = value
-        row.addView(UiKit.button(this, "重新探测", false) { probeBridge() })
-        row.addView(UiKit.spacer(this, 6f))
-        row.addView(UiKit.button(this, "去授权", false) { grantPrivilege() })
         statusBox.addView(row)
         probeBridge()
     }
