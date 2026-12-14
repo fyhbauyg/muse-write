@@ -374,10 +374,19 @@ class FloatBallService : Service() {
         }.onFailure { log.w("ui", "island add failed " + (it.message ?: "")) }
     }
 
+    private fun canPromoteOngoing(): Boolean {
+        if (android.os.Build.VERSION.SDK_INT < 36) return false
+        return runCatching {
+            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            nm.javaClass.getMethod("canPostPromotedNotifications").invoke(nm) as? Boolean ?: false
+        }.getOrDefault(false)
+    }
+
     private fun syncIsland() {
         val want = uiPrefs().getBoolean("ui_island_enabled", true)
-        // Android 16+：灵动岛走系统实时活动通知（ProgressStyle promoted ongoing）；低版本退回顶部胶囊。
-        if (want && android.os.Build.VERSION.SDK_INT < 36) {
+        // 只有系统真的允许 promoted ongoing（canPostPromoted=true）才交给系统实时活动；
+        // 否则（API<36 或 OEM 未开放给本应用）自动退回顶部胶囊，保证开了「灵动岛」就一定能看到。
+        if (want && !canPromoteOngoing()) {
             if (island == null) showIsland()
         } else {
             removeIsland()
