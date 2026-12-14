@@ -60,7 +60,7 @@ from datetime import datetime
 REPO_URL = "https://github.com/fyhbauyg/muse-write"
 APP_NAME = "灵感续"
 APP_ID = "MuseWrite"
-VERSION = "1.0.64"
+VERSION = "1.0.73"
 CONTRACT_VERSION = 1
 CANDIDATE_COUNT = 3
 USER_AGENT = "MuseWrite/1.0 (pc)"
@@ -148,6 +148,9 @@ DEFAULT_CONFIG = {
     "temperature": 0.9,
     "top_p": 0.95,
     "max_tokens": 220,
+    # 思考控制：默认关闭思考；请求字段按 thinking_api 选择的协议组装，见 build_thinking_fields
+    "thinking_effort": "off",
+    "thinking_api": "auto",
     "candidate_count": 3,
     "context_chars": 1200,
     "context_mode": "cursor_prefix",
@@ -456,7 +459,10 @@ CONTEXT_SOURCE_LABELS = {
     "clipboard": "只要剪贴板（先复制再生成）",
     "file": "只要文件（下面选的那个）",
 }
-ENUM_LABELS = {"person_view": PERSON_LABELS, "psych": PSYCH_LABELS, "context_source": CONTEXT_SOURCE_LABELS}
+THINKING_EFFORT_LABELS = {"off": "关闭（默认，不思考）", "low": "低（思考预算 1024）", "medium": "中（思考预算 4096）", "high": "高（思考预算 8192）"}
+THINKING_API_LABELS = {"auto": "自动（按模型名识别）", "qwen": "Qwen3.x / Qwen3.5（enable_thinking + thinking_budget）", "openai": "OpenAI 系（reasoning_effort）", "deepseek": "DeepSeek（thinking；V4 加 reasoning_effort）", "openrouter": "OpenRouter（reasoning）", "none": "不发送思考参数"}
+ENUM_LABELS = {"person_view": PERSON_LABELS, "psych": PSYCH_LABELS, "context_source": CONTEXT_SOURCE_LABELS,
+               "thinking_effort": THINKING_EFFORT_LABELS, "thinking_api": THINKING_API_LABELS}
 ENUM_VALUE_BY_LABEL = {k: {v: k for k, v in m.items()} for k, m in ENUM_LABELS.items()}
 STYLE_KEY_BY_LABEL = {"默认文风": "default", "动作": "action", "氛围": "atmosphere", "对话": "dialogue", "悬疑": "suspense", "古风": "ancient"}
 
@@ -1202,8 +1208,74 @@ def build_headers(cfg, api_key):
     return headers
 
 
+# 思考控制：默认 off（不发思考，Qwen3.x 显式 enable_thinking=false）。
+# 参数映射参考 Chatbox（src/shared/utils/reasoning-control.ts）与 DSH 的推理强度做法：
+# - Qwen3.x/Qwen3.5：enable_thinking + thinking_budget（低 1024 / 中 4096 / 高 8192）
+# - OpenAI 系：reasoning_effort（关闭用 none/minimal；o 系列不接受关闭参数则不发）
+# - DeepSeek：thinking.type（V4 另加 reasoning_effort low/high/max）
+# - OpenRouter：reasoning.effort / reasoning.enabled=false
+THINKING_EFFORTS = ("off", "low", "medium", "high")
+THINKING_APIS = ("auto", "qwen", "openai", "deepseek", "openrouter", "none")
+QWEN_THINKING_BUDGET = {"low": 1024, "medium": 4096, "high": 8192}
+DEEPSEEK_EFFORT_BY_LEVEL = {"low": "low", "medium": "high", "high": "max"}
+
+
+def resolve_thinking_api(cfg):
+    api = str(cfg.get("thinking_api") or "auto").strip().lower()
+    if api not in THINKING_APIS:
+        api = "auto"
+    if api != "auto":
+        return api
+    model = str(cfg.get("model") or "").strip().lower()
+    endpoint = str(cfg.get("endpoint") or "").strip().lower()
+    if "openrouter" in endpoint:
+        return "openrouter"
+    if "qwen3" in model or model.startswith("qwq"):
+        return "qwen"
+    if "deepseek" in model:
+        return "deepseek"
+    if re.search(r"(?:^|[/_:-])(?:gpt-5(?:[.\-]|$)|gpt-6|gpt-oss|o[1-9](?:[.\-]|$))", model):
+        return "openai"
+    return "none"
+
+
+def build_thinking_fields(cfg):
+    """返回要合并进 OpenAI 兼容请求体的思考参数字典；默认 off 也会发关闭参数（无法关闭的模型除外）。"""
+    effort = str(cfg.get("thinking_effort") or "off").strip().lower()
+    if effort not in THINKING_EFFORTS:
+        effort = "off"
+    api = resolve_thinking_api(cfg)
+    model = str(cfg.get("model") or "").strip().lower()
+    if api == "none":
+        return {}
+    if api == "qwen":
+        if effort == "off":
+            return {"enable_thinking": False}
+        return {"enable_thinking": True, "thinking_budget": QWEN_THINKING_BUDGET[effort]}
+    if api == "openai":
+        if effort != "off":
+            return {"reasoning_effort": effort}
+        if re.search(r"(?:^|[/_:-])o[1-9](?:[.\-]|$)", model):
+            return {}  # o 系列不支持关闭思考，交给服务端默认
+        if re.search(r"gpt-5\.[1-9]|gpt-6", model):
+            return {"reasoning_effort": "none"}
+        return {"reasoning_effort": "minimal"}
+    if api == "deepseek":
+        if effort == "off":
+            return {"thinking": {"type": "disabled"}}
+        fields = {"thinking": {"type": "enabled"}}
+        if re.search(r"deepseek[-_]?v?4(?:[.\-]|$)", model):
+            fields["reasoning_effort"] = DEEPSEEK_EFFORT_BY_LEVEL[effort]
+        return fields
+    if api == "openrouter":
+        if effort == "off":
+            return {"reasoning": {"enabled": False, "exclude": True}}
+        return {"reasoning": {"effort": effort, "exclude": False}}
+    return {}
+
+
 def build_body(cfg, messages, temperature, max_tokens=None):
-    return {
+    body = {
         "model": str(cfg.get("model") or ""),
         "messages": messages,
         "temperature": round(float(temperature), 3),
@@ -1212,6 +1284,8 @@ def build_body(cfg, messages, temperature, max_tokens=None):
         "stream": False,
         "n": 1,
     }
+    body.update(build_thinking_fields(cfg))
+    return body
 
 
 def _open_connection(cfg, url, connect_timeout):
@@ -1303,7 +1377,12 @@ def _post_once(cfg, url, payload, log, req_id, attempt=0):
 
 def chat_completion(cfg, messages, temperature, log=None, req_id="", cancel=None):
     url = validate_endpoint(cfg)
-    payload = json.dumps(build_body(cfg, messages, temperature), ensure_ascii=False).encode("utf-8")
+    body = build_body(cfg, messages, temperature)
+    if log:
+        extra = {k: body[k] for k in ("enable_thinking", "thinking_budget", "reasoning_effort", "thinking", "reasoning") if k in body}
+        log.i("llm", "req_id=%s 思考强度=%s 协议=%s 附加字段=%s" % (
+            req_id, str(cfg.get("thinking_effort") or "off"), resolve_thinking_api(cfg), json.dumps(extra, ensure_ascii=False, sort_keys=True)))
+    payload = json.dumps(body, ensure_ascii=False).encode("utf-8")
     attempts = max(0, int(cfg.get("retry_max", 1) or 0)) + 1
     last = None
     for i in range(attempts):
@@ -2521,6 +2600,8 @@ FIELD_TABS = [
         ("temperature", "温度", "float", "0.0 ~ 2.0，写小说 0.8~1.0"),
         ("top_p", "Top P", "float", "0.05 ~ 1.0"),
         ("max_tokens", "最大 tokens", "int", "32 ~ 2048，三条候选实测 200 以内"),
+        ("thinking_effort", "思考强度", "enum", "默认「关闭」不思考；低/中/高为思考预算低 1024 / 中 4096 / 高 8192。仅控制请求参数，实际是否执行由模型和接口服务决定（本地代理若强制开关，以代理为准）"),
+        ("thinking_api", "思考参数格式", "enum", "一般保持自动：Qwen3.x/Qwen3.5→enable_thinking+thinking_budget；OpenAI→reasoning_effort；DeepSeek→thinking；OpenRouter→reasoning。模型名自定义识别不到时可手动指定"),
         ("context_chars", "上文长度", "int", "从光标前最多取多少字，100 ~ 4000"),
         ("context_mode", "取上文方式", "enum", "当前只有 cursor_prefix（光标前文本）"),
         ("context_source", "从哪儿取上文", "enum", "自动＝选中文字 / 当前输入框整段 → 文件；剪贴板需单独选「只要剪贴板」"),
@@ -4135,7 +4216,7 @@ def selftest(verbose=False):
     schema = load_schema()
     check("config.schema.json 可加载", schema is not None, find_resource("config.schema.json") or "未找到")
     required = set((schema or {}).get("required") or [])
-    check("配置字段数与契约一致（57）", len(DEFAULT_CONFIG) == 57, "实际 " + str(len(DEFAULT_CONFIG)))
+    check("配置字段数与契约一致（59）", len(DEFAULT_CONFIG) == 59, "实际 " + str(len(DEFAULT_CONFIG)))
     check("默认字段集合与 schema required 一致", set(DEFAULT_CONFIG) == required,
           "多出 " + str(sorted(set(DEFAULT_CONFIG) - required)) + " 缺少 " + str(sorted(required - set(DEFAULT_CONFIG))))
     props = (schema or {}).get("properties") or {}
@@ -4419,6 +4500,13 @@ def selftest(verbose=False):
         check("请求体 n=1 stream=false", body["n"] == 1 and body["stream"] is False)
         check("请求体字段齐全", set(["model", "messages", "temperature", "top_p", "max_tokens"]).issubset(body.keys()), str(sorted(body.keys())))
         check("请求体 max_tokens=220", body["max_tokens"] == 220, str(body["max_tokens"]))
+        # 思考强度（默认 off；Qwen3.5 显式关闭；档位预算与 Chatbox 对齐）
+        check("思考默认关闭：enable_thinking=false", body.get("enable_thinking") is False and "thinking_budget" not in body, str(body.keys()))
+        check("思考低档预算 1024", build_thinking_fields(dict(DEFAULT_CONFIG, thinking_effort="low")) == {"enable_thinking": True, "thinking_budget": 1024})
+        check("思考中档预算 4096", build_thinking_fields(dict(DEFAULT_CONFIG, thinking_effort="medium")) == {"enable_thinking": True, "thinking_budget": 4096})
+        check("思考高档预算 8192", build_thinking_fields(dict(DEFAULT_CONFIG, thinking_effort="high")) == {"enable_thinking": True, "thinking_budget": 8192})
+        check("OpenAI reasoning_effort 映射", build_thinking_fields(dict(DEFAULT_CONFIG, model="gpt-5.1", thinking_effort="high")) == {"reasoning_effort": "high"})
+        check("DeepSeek thinking 开关", build_thinking_fields(dict(DEFAULT_CONFIG, model="deepseek-chat", thinking_effort="off")) == {"thinking": {"type": "disabled"}})
 
         # ---------- 11. 上文裁剪 / 悬浮窗定位 ----------
         ctx_text = "第一句。第二句。第三句。"

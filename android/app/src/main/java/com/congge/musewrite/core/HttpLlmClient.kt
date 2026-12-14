@@ -106,7 +106,7 @@ class HttpLlmClient(private val ctx: Context, private val cfg: MwConfig, private
         val messages = JSONArray()
             .put(JSONObject().put("role", "system").put("content", system))
             .put(JSONObject().put("role", "user").put("content", user))
-        val payload = JSONObject()
+        val body = JSONObject()
             .put("model", cfg.str("model"))
             .put("messages", messages)
             .put("temperature", temperature.toDouble())
@@ -114,13 +114,16 @@ class HttpLlmClient(private val ctx: Context, private val cfg: MwConfig, private
             .put("max_tokens", maxTokens)
             .put("stream", false)
             .put("n", 1)
-            .toString()
+        val thinkingFields = Thinking.fields(cfg)
+        val tk = thinkingFields.keys()
+        while (tk.hasNext()) { val k = tk.next(); body.put(k, thinkingFields.get(k)) }
+        val payload = body.toString()
         val req = Request.Builder()
             .url(cfg.str("endpoint"))
             .apply { applyHeaders(this) }
             .post(payload.toRequestBody("application/json".toMediaType()))
             .build()
-        log.d("llm", "POST " + cfg.str("endpoint") + " model=" + cfg.str("model") + " max_tokens=" + maxTokens)
+        log.d("llm", "POST " + cfg.str("endpoint") + " model=" + cfg.str("model") + " max_tokens=" + maxTokens + " thinking={" + Thinking.describe(cfg) + "}")
         val text = execute(req)
         var json = runCatching { JSONObject(text) }.getOrNull()
         if (json == null) {

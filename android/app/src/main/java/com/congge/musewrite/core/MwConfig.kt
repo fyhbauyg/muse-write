@@ -5,7 +5,7 @@ import org.json.JSONObject
 import java.io.File
 
 /**
- * CONTRACT §1：49 个配置字段，键名与 PC 端 config.json 完全一致（不变量 I3）。
+ * CONTRACT §1：59 个配置字段，键名与 PC 端 config.json 完全一致（不变量 I3）。
  * SharedPreferences 键名 = 字段名；导出的 config.json 与 PC 端可互相拷。
  */
 class MwConfig(val values: MutableMap<String, Any> = LinkedHashMap()) {
@@ -56,6 +56,8 @@ class MwConfig(val values: MutableMap<String, Any> = LinkedHashMap()) {
             "temperature" to 0.9f,
             "top_p" to 0.95f,
             "max_tokens" to 220,
+            "thinking_effort" to "off",
+            "thinking_api" to "auto",
             "candidate_count" to 3,
             "context_chars" to 1200,
             "context_mode" to "cursor_prefix",

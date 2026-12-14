@@ -10,6 +10,8 @@
   "temperature": 0.9,
   "top_p": 0.95,
   "max_tokens": 220,
+  "thinking_effort": "off",
+  "thinking_api": "auto",
   "candidate_count": 3,
   "context_chars": 1200,
   "context_mode": "cursor_prefix",
@@ -47,5 +49,13 @@
   "log_level": "info",
   "log_keep_days": 7,
   "log_context": false,
-  "log_redact": true
+  "log_redact": true,
+  "hotkeys_enabled": true,
+  "hotkey_settings": "Ctrl+Alt+S",
+  "hotkey_hide": "Ctrl+Alt+X",
+  "ball_enabled": true,
+  "person_view": "auto",
+  "psych": "auto",
+  "context_source": "auto",
+  "context_file": ""
 }

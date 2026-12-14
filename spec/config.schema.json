@@ -16,6 +16,8 @@
     "temperature",
     "top_p",
     "max_tokens",
+    "thinking_effort",
+    "thinking_api",
     "candidate_count",
     "context_chars",
     "context_mode",
@@ -135,6 +137,30 @@
       "default": 220,
       "minimum": 32,
       "maximum": 2048
+    },
+    "thinking_effort": {
+      "type": "string",
+      "description": "思考强度：off 关闭思考（默认）；low/medium/high 低/中/高。仅控制请求参数，实际执行取决于模型与接口服务",
+      "default": "off",
+      "enum": [
+        "off",
+        "low",
+        "medium",
+        "high"
+      ]
+    },
+    "thinking_api": {
+      "type": "string",
+      "description": "思考参数协议：auto 按模型名自动识别；qwen/openai/deepseek/openrouter；none 不发送思考参数",
+      "default": "auto",
+      "enum": [
+        "auto",
+        "qwen",
+        "openai",
+        "deepseek",
+        "openrouter",
+        "none"
+      ]
     },
     "candidate_count": {
       "type": "integer",

@@ -67,7 +67,7 @@ for (const f of examples) {
   eq('candidate_count 恒为 3 (' + f + ')', cfg.candidate_count, 3);
   ok('log_redact 恒为 true (' + f + ')', cfg.log_redact === true);
 }
-eq('schema 字段数', Object.keys(schema.properties).length, 49);
+eq('schema 字段数', Object.keys(schema.properties).length, 59);
 const pcCfg = JSON.parse(readFileSync(P(examples[0]), 'utf8'));
 const andCfg = JSON.parse(readFileSync(P(examples[1]), 'utf8'));
 eq('PC 与 Android 字段集合完全一致', Object.keys(pcCfg).sort().join(','), Object.keys(andCfg).sort().join(','));

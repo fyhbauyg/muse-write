@@ -95,9 +95,20 @@ class MainActivity : Activity() {
         root.setPadding(pad, pad, pad, pad)
         scroll.addView(root)
 
+        // 顶栏：标题 + 右上角三个点（点开才出现「关于」「设置」）
+        val header = LinearLayout(this)
+        header.orientation = LinearLayout.HORIZONTAL
+        header.gravity = Gravity.CENTER_VERTICAL
         val title = UiKit.label(this, "灵感续", 24f, UiKit.INK)
         title.setTypeface(null, android.graphics.Typeface.BOLD)
-        root.addView(title)
+        header.addView(title, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        val more = UiKit.label(this, "⋮", 26f, UiKit.INK)
+        more.gravity = Gravity.CENTER
+        more.contentDescription = "更多"
+        more.setPadding(UiKit.dp(this, 12f), UiKit.dp(this, 2f), UiKit.dp(this, 8f), UiKit.dp(this, 6f))
+        more.setOnClickListener { showMoreMenu(more) }
+        header.addView(more)
+        root.addView(header)
         val sub = UiKit.label(this, "点悬浮球，出三句候选，点一句写回输入框", 13f, UiKit.SUB)
         sub.setPadding(0, UiKit.dp(this, 4f), 0, UiKit.dp(this, 14f))
         root.addView(sub)
@@ -125,14 +136,6 @@ class MainActivity : Activity() {
         })
         root.addView(actions)
 
-        val actions2 = LinearLayout(this)
-        actions2.orientation = LinearLayout.HORIZONTAL
-        actions2.setPadding(0, UiKit.dp(this, 8f), 0, 0)
-        actions2.addView(UiKit.button(this, "设置", false) {
-            startActivity(Intent(this, SettingsActivity::class.java))
-        })
-        root.addView(actions2)
-
         root.addView(sectionTitle("说明"))
         val help = UiKit.label(
             this,
@@ -145,6 +148,111 @@ class MainActivity : Activity() {
         help.setLineSpacing(UiKit.dp(this, 3f).toFloat(), 1f)
         root.addView(help)
         return scroll
+    }
+
+    /** 右上角三个点：点开显示「关于」「设置」两个按钮。 */
+    private fun showMoreMenu(anchor: View) {
+        val box = LinearLayout(this)
+        box.orientation = LinearLayout.VERTICAL
+        box.setPadding(UiKit.dp(this, 8f), UiKit.dp(this, 8f), UiKit.dp(this, 8f), UiKit.dp(this, 8f))
+        box.background = UiKit.round(UiKit.CARD, 12f, UiKit.STROKE, 1f)
+        box.elevation = UiKit.dp(this, 6f).toFloat()
+        val popup = android.widget.PopupWindow(box, UiKit.dp(this, 148f), LinearLayout.LayoutParams.WRAP_CONTENT, true)
+        popup.isOutsideTouchable = true
+        popup.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT))
+        popup.elevation = UiKit.dp(this, 8f).toFloat()
+        val aboutBtn = UiKit.button(this, "关于", false) { popup.dismiss(); showAboutDialog() }
+        val settingsBtn = UiKit.button(this, "设置", true) { popup.dismiss(); startActivity(Intent(this, SettingsActivity::class.java)) }
+        box.addView(aboutBtn, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+        val gap = View(this); gap.layoutParams = LinearLayout.LayoutParams(1, UiKit.dp(this, 8f)); box.addView(gap)
+        box.addView(settingsBtn, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+        popup.showAsDropDown(anchor, UiKit.dp(this, -92f), UiKit.dp(this, 2f))
+    }
+
+    /** 关于（从右上角三个点进入）：版本、可点击仓库地址、检查更新。 */
+    private fun showAboutDialog() {
+        val repo = "https://github.com/fyhbauyg/muse-write"
+        val ver = com.congge.musewrite.core.UpdateChecker.currentVersion(this)
+        val col = LinearLayout(this)
+        col.orientation = LinearLayout.VERTICAL
+        val pad = UiKit.dp(this, 20f)
+        col.setPadding(pad, UiKit.dp(this, 8f), pad, UiKit.dp(this, 4f))
+        col.addView(UiKit.label(this, "灵感续 v" + ver, 16f, UiKit.INK))
+        val link = UiKit.label(this, "项目主页 / 更新日志：\n" + repo, 14f, UiKit.ACCENT)
+        link.setPadding(0, UiKit.dp(this, 12f), 0, 0)
+        link.setOnClickListener {
+            runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(repo))) }.onFailure { toast("没有可用的浏览器") }
+        }
+        link.setOnLongClickListener {
+            val cm = getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+            cm.setPrimaryClip(android.content.ClipData.newPlainText("repo", repo))
+            toast("已复制仓库地址")
+            true
+        }
+        col.addView(link)
+        val hint = UiKit.label(this, "点地址打开 GitHub；长按复制链接。\n点「检查更新」发现新版本只提示，点「立即更新」自动下载安装。", 12f, UiKit.SUB)
+        hint.setPadding(0, UiKit.dp(this, 8f), 0, 0)
+        col.addView(hint)
+        android.app.AlertDialog.Builder(this)
+            .setTitle("关于")
+            .setView(col)
+            .setPositiveButton("检查更新") { _, _ -> checkUpdateFromAbout() }
+            .setNegativeButton("关闭", null)
+            .show()
+    }
+
+    private fun checkUpdateFromAbout() {
+        scope.launch {
+            toast("正在检查…")
+            val log = com.congge.musewrite.core.MwLog(this@MainActivity, cfg)
+            val info = withContext(Dispatchers.IO) {
+                runCatching { com.congge.musewrite.core.UpdateChecker.check(this@MainActivity, log) }.getOrNull()
+            }
+            if (info == null) {
+                toast("已是最新版本（" + com.congge.musewrite.core.UpdateChecker.currentVersion(this@MainActivity) + "）")
+                return@launch
+            }
+            android.app.AlertDialog.Builder(this@MainActivity)
+                .setTitle("有新版本 v" + info.version)
+                .setMessage(info.notes)
+                .setPositiveButton("立即更新") { _, _ -> autoUpdateFromAbout(info) }
+                .setNeutralButton("打开下载页") { _, _ ->
+                    runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(info.pageUrl))) }
+                }
+                .setNegativeButton("以后再说", null)
+                .show()
+        }
+    }
+
+    private fun autoUpdateFromAbout(info: com.congge.musewrite.core.UpdateChecker.Info) {
+        if (info.apkUrl.isBlank()) {
+            toast("这次发布没有 APK 附件，改用浏览器打开下载页")
+            runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(info.pageUrl))) }
+            return
+        }
+        val bar = android.app.ProgressDialog(this).apply {
+            setMessage("正在下载 v" + info.version + "…")
+            setProgressStyle(android.app.ProgressDialog.STYLE_HORIZONTAL)
+            max = 100
+            setCancelable(false)
+            show()
+        }
+        scope.launch {
+            val apk = withContext(Dispatchers.IO) {
+                com.congge.musewrite.core.Updater.download(this@MainActivity, info.apkUrl, info.version) { pct ->
+                    runOnUiThread { runCatching { bar.progress = pct } }
+                }
+            }
+            runCatching { bar.dismiss() }
+            if (apk == null) {
+                toast("下载失败，可以点「打开下载页」手动下载")
+                return@launch
+            }
+            toast("下载完成，正在打开安装界面…")
+            if (!com.congge.musewrite.core.Updater.install(this@MainActivity, apk)) {
+                toast("系统没有可用的安装器，请允许「安装未知应用」后重试")
+            }
+        }
     }
 
     private fun sectionTitle(text: String): TextView {

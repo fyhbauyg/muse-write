@@ -138,6 +138,9 @@ class SettingsActivity : Activity() {
         seekField(root, "temperature", "温度 temperature", 0, 200, 100f, "%.2f")
         seekField(root, "top_p", "核采样 top_p", 5, 100, 100f, "%.2f")
         seekField(root, "max_tokens", "单次上限 max_tokens", 32, 2048, 1f, "%.0f")
+        spinnerField(root, "thinking_effort", "思考强度 thinking_effort", listOf("off", "low", "medium", "high"), listOf("关闭（默认，不思考）", "低（思考预算 1024）", "中（思考预算 4096）", "高（思考预算 8192）"))
+        spinnerField(root, "thinking_api", "思考参数格式 thinking_api", listOf("auto", "qwen", "openai", "deepseek", "openrouter", "none"), listOf("自动（按模型名识别）", "Qwen3.x / Qwen3.5（enable_thinking + thinking_budget）", "OpenAI 系（reasoning_effort）", "DeepSeek（thinking；V4 加 reasoning_effort）", "OpenRouter（reasoning）", "不发送思考参数"))
+        root.addView(UiKit.label(this, "默认关闭思考；低/中/高只是请求里的思考预算/强度参数，实际是否执行由模型和接口服务决定（本地代理若强制开关，以代理为准）。", 12f, UiKit.SUB))
         seekField(root, "context_chars", "上文长度 context_chars", 100, 4000, 1f, "%.0f")
         spinnerField(root, "person_view", "人称与视角（自由度 1）", CfgHints.PERSON_VALUES, CfgHints.PERSON_LABELS)
         spinnerField(root, "psych", "心理描写（自由度 2）", CfgHints.PSYCH_VALUES, CfgHints.PSYCH_LABELS)
@@ -267,31 +270,6 @@ class SettingsActivity : Activity() {
             if (cur.isBlank()) "当前：自动（无障碍读不到时试剪贴板）" else "当前：文件 " + cur.takeLast(40),
             12f, UiKit.SUB))
         root.addView(UiKit.label(this, "编辑器（如 MT 文本编辑器）不把正文暴露给无障碍时，指定这个 txt/docx，续写就取它末尾当上文。", 12f, UiKit.SUB))
-
-        root.addView(section("关于"))
-        val ver = com.congge.musewrite.core.UpdateChecker.currentVersion(this)
-        val verRow = LinearLayout(this)
-        verRow.orientation = LinearLayout.HORIZONTAL
-        verRow.gravity = Gravity.CENTER_VERTICAL
-        verRow.addView(UiKit.label(this, "版本 " + ver, 13f, UiKit.SUB), LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-        verRow.addView(UiKit.button(this, "检查更新", false) { checkUpdateNow() })
-        root.addView(verRow)
-        root.addView(UiKit.label(this, "只提示新版本，点按钮用浏览器打开下载页，不会自动下载或安装。", 12f, UiKit.SUB))
-        val repo = UiKit.label(this, "项目主页 / 更新日志：" + REPO_URL, 13f, UiKit.ACCENT)
-        repo.setPadding(0, UiKit.dp(this, 6f), 0, 0)
-        repo.setOnClickListener {
-            runCatching { startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(REPO_URL))) }
-                .onFailure { toast("没有可用的浏览器") }
-        }
-        root.addView(repo)
-        val copyRepo = UiKit.label(this, "点上面的地址可打开 GitHub；长按可复制链接。", 12f, UiKit.SUB)
-        copyRepo.setOnLongClickListener {
-            val cm = getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
-            cm.setPrimaryClip(android.content.ClipData.newPlainText("repo", REPO_URL))
-            toast("已复制仓库地址")
-            true
-        }
-        root.addView(copyRepo)
 
         val foot = UiKit.label(this, "配置字段与 PC 端完全同名，导出的 config.json 可直接互拷。", 12f, UiKit.SUB)
         foot.setPadding(0, UiKit.dp(this, 12f), 0, UiKit.dp(this, 24f))
