@@ -56,7 +56,8 @@
     "log_redact",
     "hotkeys_enabled",
     "hotkey_settings",
-    "hotkey_hide"
+    "hotkey_hide",
+    "ball_enabled"
   ],
   "properties": {
     "schema_version": {
@@ -399,6 +400,11 @@
       "type": "string",
       "default": "Ctrl+Alt+X",
       "description": "收起面板的热键"
+    },
+    "ball_enabled": {
+      "type": "boolean",
+      "default": true,
+      "description": "显示屏幕常驻的圆形「续」悬浮球（左键续写、拖动、右键菜单）"
     }
   }
 }

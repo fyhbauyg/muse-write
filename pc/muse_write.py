@@ -5,7 +5,7 @@
 灵感续（MuseWrite）PC 端 —— 单文件实现。
 
 契约真源：../spec/CONTRACT.md（v1 FROZEN）。本文件不得偏离契约里的：
-  1) 配置 52 字段同名同义（spec/config.schema.json）
+  1) 配置 53 字段同名同义（spec/config.schema.json）
   2) 提示词唯一真源 spec/prompt/continue_v1.txt（构建期由 shared/scripts/sync_prompt.mjs 同步到 pc/resources）
   3) 候选三句协议：宽松解析 + C1..C9 清洗 + 去重 + 四级降级
   4) PC 回填：记录前台窗口 → Ctrl+C 取选区 → 剪贴板 + Ctrl+V
@@ -60,7 +60,7 @@ from datetime import datetime
 REPO_URL = "https://github.com/fyhbauyg/muse-write"
 APP_NAME = "灵感续"
 APP_ID = "MuseWrite"
-VERSION = "1.0.42"
+VERSION = "1.0.43"
 CONTRACT_VERSION = 1
 CANDIDATE_COUNT = 3
 USER_AGENT = "MuseWrite/1.0 (pc)"
@@ -174,6 +174,7 @@ DEFAULT_CONFIG = {
     "insert_append_at_cursor": True,
     # 1.5 触发
     "hotkeys_enabled": True,
+    "ball_enabled": True,
     "hotkey_settings": "Ctrl+Alt+S",
     "hotkey_hide": "Ctrl+Alt+X",
     "hotkey_generate": "Ctrl+Alt+Space",
@@ -2118,7 +2119,8 @@ FIELD_TABS = [
         ("hotkey_insert_1", "选第 1 条热键", "hotkey", "默认 Ctrl+Alt+1"),
         ("hotkey_insert_2", "选第 2 条热键", "hotkey", "默认 Ctrl+Alt+2"),
         ("hotkey_insert_3", "选第 3 条热键", "hotkey", "默认 Ctrl+Alt+3"),
-        ("overlay_enabled", "显示悬浮窗", "bool", "关掉后只靠热键回填，不弹面板"),
+        ("ball_enabled", "显示圆形悬浮球（「续」球）", "bool", "屏幕上常驻的圆球：左键单击续写、按住拖动、右键菜单；与手机端一致"),
+        ("overlay_enabled", "显示结果面板", "bool", "关掉后只靠热键回填，不弹面板"),
         ("overlay_anchor", "悬浮窗位置", "enum", "cursor=光标附近，tray/fixed=右下角"),
         ("float_ball_enabled", "悬浮球（Android）", "bool", "PC 端不适用，仅保持双端字段一致"),
         ("float_ball_tap_action", "悬浮球点按（Android）", "enum", "PC 端不适用"),
@@ -2589,6 +2591,129 @@ class TrayIcon:
             self.app.root.after(0, self.app.quit)
 
 
+class FloatBall:
+    """屏幕常驻的圆形悬浮球（与手机端「续」球对齐）：
+    左键单击=生成三条候选；按住拖动=移动位置；右键=菜单（生成/设置/隐藏/退出）。"""
+
+    SIZE = 58
+    COLOR = "#2F6F5B"
+
+    def __init__(self, app):
+        self.app = app
+        self._drag = None
+        self._moved = False
+        self.win = tk.Toplevel(app.root)
+        self.win.overrideredirect(True)
+        self.win.configure(bg=self.COLOR)
+        try:
+            self.win.attributes("-topmost", True)
+        except Exception:
+            pass
+        self.canvas = tk.Canvas(self.win, width=self.SIZE, height=self.SIZE, highlightthickness=0,
+                                bg=self.COLOR, cursor="hand2")
+        self.canvas.pack()
+        self.canvas.create_oval(1, 1, self.SIZE - 1, self.SIZE - 1, fill=self.COLOR, outline="#24594A")
+        self.canvas.create_text(self.SIZE // 2, self.SIZE // 2 - 1, text="续", fill="#ffffff",
+                                font=("Microsoft YaHei UI", 15, "bold"))
+        x, y = self._load_pos()
+        self.win.geometry("%dx%d+%d+%d" % (self.SIZE, self.SIZE, x, y))
+        self.canvas.bind("<ButtonPress-1>", self._press)
+        self.canvas.bind("<B1-Motion>", self._motion)
+        self.canvas.bind("<ButtonRelease-1>", self._release)
+        self.canvas.bind("<Button-3>", self._menu)
+        self.win.withdraw()
+        self._shape()
+
+    def _pos_file(self):
+        return os.path.join(local_appdata(), APP_ID, "ball.json")
+
+    def _load_pos(self):
+        try:
+            with open(self._pos_file(), "r", encoding="utf-8") as f:
+                d = json.load(f)
+            x, y = int(d.get("x")), int(d.get("y"))
+            sw, sh = self.app.root.winfo_screenwidth(), self.app.root.winfo_screenheight()
+            if 0 <= x <= sw - self.SIZE and 0 <= y <= sh - self.SIZE:
+                return x, y
+        except Exception:
+            pass
+        return self.app.root.winfo_screenwidth() - self.SIZE - 36, self.app.root.winfo_screenheight() // 2 - self.SIZE // 2
+
+    def _save_pos(self, x, y):
+        try:
+            os.makedirs(os.path.dirname(self._pos_file()), exist_ok=True)
+            with open(self._pos_file(), "w", encoding="utf-8") as f:
+                json.dump({"x": int(x), "y": int(y)}, f)
+        except Exception:
+            pass
+
+    def _shape(self):
+        try:
+            self.win.update_idletasks()
+            hwnd = int(self.win.winfo_id())
+            root = int(ctypes.windll.user32.GetAncestor(hwnd, 2) or hwnd)   # GA_ROOT
+            rgn = ctypes.windll.gdi32.CreateEllipticRgn(0, 0, self.SIZE + 1, self.SIZE + 1)
+            ctypes.windll.user32.SetWindowRgn(root, rgn, True)
+            win_set_overlay_styles(root)
+        except Exception:
+            pass
+
+    def show(self):
+        self.win.deiconify()
+        self.win.lift()
+        try:
+            self.win.attributes("-topmost", True)
+        except Exception:
+            pass
+        self._shape()
+
+    def hide(self):
+        self.win.withdraw()
+
+    def _press(self, e):
+        self._drag = (e.x_root, e.y_root, self.win.winfo_x(), self.win.winfo_y())
+        self._moved = False
+
+    def _motion(self, e):
+        if not self._drag:
+            return
+        sx, sy, wx, wy = self._drag
+        dx, dy = e.x_root - sx, e.y_root - sy
+        if abs(dx) + abs(dy) > 4:
+            self._moved = True
+        if self._moved:
+            self.win.geometry("+%d+%d" % (wx + dx, wy + dy))
+
+    def _release(self, e):
+        d, moved = self._drag, self._moved
+        self._drag = None
+        if moved:
+            self._save_pos(self.win.winfo_x(), self.win.winfo_y())
+            return
+        self.app.generate()
+
+    def _menu(self, e):
+        m = tk.Menu(self.app.root, tearoff=0)
+        m.add_command(label="生成三条候选", command=lambda: self.app.root.after(0, self.app.generate))
+        m.add_command(label="打开设置", command=lambda: self.app.root.after(0, self.app.open_settings))
+        m.add_separator()
+        m.add_command(label="隐藏悬浮球（设置里可再打开）", command=self._hide_from_menu)
+        m.add_command(label="退出", command=lambda: self.app.root.after(0, self.app.quit))
+        try:
+            m.tk_popup(e.x_root, e.y_root)
+        finally:
+            m.grab_release()
+
+    def _hide_from_menu(self):
+        self.hide()
+        cfg = dict(self.app.cfg)
+        cfg["ball_enabled"] = False
+        try:
+            self.app.apply_config(cfg)
+        except Exception:
+            pass
+
+
 class MuseWriteApp:
     def __init__(self, cfg, config_file):
         self.cfg = cfg
@@ -2684,6 +2809,15 @@ class MuseWriteApp:
         self.log = Logger(self.cfg)
         self.log.info("config", "saved " + saved)
         self.register_hotkeys()
+        try:
+            b = getattr(self, "ball", None)
+            if b is not None:
+                if bool(self.cfg.get("ball_enabled", True)):
+                    b.show()
+                else:
+                    b.hide()
+        except Exception:
+            pass
 
     # ---- 生成 ----
     def generate(self, custom_prompt=""):
@@ -2978,6 +3112,12 @@ class MuseWriteApp:
         except Exception:
             pass
         try:
+            self.ball = FloatBall(self)
+            if bool(self.cfg.get("ball_enabled", True)):
+                self.root.after(200, self.ball.show)
+        except Exception as exc:
+            self.log.warn("app", "ball failed: " + str(exc))
+        try:
             self.tray = TrayIcon(self)
             self.tray.start()
             self.log.info("app", "tray started")
@@ -3148,7 +3288,7 @@ def selftest(verbose=False):
     schema = load_schema()
     check("config.schema.json 可加载", schema is not None, find_resource("config.schema.json") or "未找到")
     required = set((schema or {}).get("required") or [])
-    check("配置字段数与契约一致（52）", len(DEFAULT_CONFIG) == 52, "实际 " + str(len(DEFAULT_CONFIG)))
+    check("配置字段数与契约一致（53）", len(DEFAULT_CONFIG) == 53, "实际 " + str(len(DEFAULT_CONFIG)))
     check("默认字段集合与 schema required 一致", set(DEFAULT_CONFIG) == required,
           "多出 " + str(sorted(set(DEFAULT_CONFIG) - required)) + " 缺少 " + str(sorted(required - set(DEFAULT_CONFIG))))
     props = (schema or {}).get("properties") or {}
