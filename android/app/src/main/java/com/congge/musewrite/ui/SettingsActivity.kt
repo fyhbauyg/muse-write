@@ -549,6 +549,8 @@ class SettingsActivity : Activity() {
 
     private fun applyVendorPreset(position: Int) {
         val v = vendors.getOrNull(position) ?: return
+        // Spinner 首次布局/打开设置时会对当前项自动回调一次：同一个厂商不重复应用，否则自定义会把已保存的 API 主机/路径清空
+        if (v.id == lastVendorId) return
         // 密钥池已按厂商独立存放；这里只切换当前厂商并刷新密钥列表
         val newId = v.id
         lastVendorId = newId
@@ -571,9 +573,7 @@ class SettingsActivity : Activity() {
         // 手动刷新预览
         val full2 = com.congge.musewrite.core.ApiUrl.compose(edits["api_host"]?.text?.toString(), edits["api_path"]?.text?.toString())
         apiPreviewLabel?.text = if (full2.isBlank()) "预览：（填写 API 主机后自动补全 /chat/completions）" else "预览：$full2"
-        val msg = if (v.id == "custom") "已切到自定义：API 主机/路径已清空，Key 为自定义专用；输入主机后自动补全 /chat/completions。"
-        else "已选厂商：${v.name}；已填入 API 主机/路径、默认模型，并载入该厂商自己的 Key。" + (if (v.note.isNotBlank()) " ${v.note}" else "")
-        toast(msg)
+        // 不弹底部 toast：选完厂商看输入框与密钥列表变化即可
     }
 
     private fun seekField(parent: LinearLayout, key: String, label: String, min: Int, max: Int, scale: Float, fmt: String) {

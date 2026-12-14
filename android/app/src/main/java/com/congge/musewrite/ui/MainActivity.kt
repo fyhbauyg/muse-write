@@ -42,6 +42,7 @@ class MainActivity : Activity() {
     }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val REQ_LOG_EXPORT = 2003
     private lateinit var cfg: MwConfig
     private lateinit var statusBox: LinearLayout
     private var privText: TextView? = null
@@ -420,7 +421,16 @@ class MainActivity : Activity() {
         }
     }
 
-    /** 日志：先预览最近内容，再决定要不要导出到「下载」目录。 */
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == REQ_LOG_EXPORT && resultCode == RESULT_OK && data?.data != null) {
+            runCatching { com.congge.musewrite.core.LogViewer.exportToUri(this, data.data!!) }
+                .onSuccess { toast("日志已导出到所选位置") }
+                .onFailure { toast("导出失败：" + (it.message ?: it.javaClass.simpleName)) }
+        }
+    }
+
+    /** 日志：先预览最近内容，再决定要不要导出（SAF 系统保存对话框，位置/文件名自选）。 */
     private fun showLogs() {
         val text = com.congge.musewrite.core.LogViewer.readTail(this)
         val tv = android.widget.TextView(this).apply {
@@ -433,11 +443,16 @@ class MainActivity : Activity() {
         android.app.AlertDialog.Builder(this)
             .setTitle("日志（最近 " + text.lineSequence().count() + " 行）")
             .setView(sv)
-            .setPositiveButton("导出") { _, _ ->
-                scope.launch {
-                    val where = withContext(Dispatchers.IO) { com.congge.musewrite.core.LogViewer.exportToDownloads(this@MainActivity) }
-                    toast(if (where == null) "导出失败" else "已导出到 $where")
-                }
+            .setPositiveButton("导出到…") { _, _ ->
+                runCatching {
+                    val stamp = android.text.format.DateFormat.format("yyyyMMdd-HHmmss", System.currentTimeMillis())
+                    val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                        addCategory(Intent.CATEGORY_OPENABLE)
+                        type = "text/plain"
+                        putExtra(Intent.EXTRA_TITLE, "musewrite-log-" + stamp + ".txt")
+                    }
+                    startActivityForResult(intent, REQ_LOG_EXPORT)
+                }.onFailure { toast("打不开保存对话框：" + (it.message ?: "")) }
             }
             .setNegativeButton("关闭", null)
             .show()
