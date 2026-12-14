@@ -60,7 +60,7 @@ from datetime import datetime
 REPO_URL = "https://github.com/fyhbauyg/muse-write"
 APP_NAME = "灵感续"
 APP_ID = "MuseWrite"
-VERSION = "1.0.54"
+VERSION = "1.0.55"
 CONTRACT_VERSION = 1
 CANDIDATE_COUNT = 3
 USER_AGENT = "MuseWrite/1.0 (pc)"
@@ -667,34 +667,132 @@ RE_SENT_END = "。！？…"
 QUOTE_PAIRS = (("\"", "\""), ("“", "”"), ("‘", "’"), ("《", "》"), ("【", "】"), ("「", "」"), ("'", "'"))
 
 
+RE_THINK_BLOCK = re.compile(r"(?is)<think(?:ing)?>.*?</think(?:ing)?>")
+RE_THINK_TAG = re.compile(r"(?i)</?think(?:ing)?>")
+RE_JSON_STR = re.compile(r'"((?:[^"\\]|\\.)*)"')
+
+
+def _strip_think_markup(text):
+    """去掉推理模型输出的 think 块与残留标签（只看最终答案）。"""
+    s = "" if text is None else str(text)
+    s = RE_ZERO_WIDTH.sub("", s)
+    if re.search(r"(?i)<think(?:ing)?>", s):
+        s = RE_THINK_BLOCK.sub("", s)
+        # 只有开标签没有闭标签：取最后一个闭标签之后；否则把开标签后的内容当思考丢掉
+        if re.search(r"(?i)<think(?:ing)?>", s):
+            if re.search(r"(?i)</think(?:ing)?>", s):
+                s = re.split(r"(?i)</think(?:ing)?>", s)[-1]
+            else:
+                s = re.split(r"(?i)<think(?:ing)?>", s)[0]
+    s = RE_THINK_TAG.sub("", s)
+    return s
+
+
+def _decode_json_arrays(s):
+    """找出文本里所有语法合法的 JSON 数组（字符串或 {"text": ...}），按出现顺序返回。"""
+    dec = json.JSONDecoder()
+    arrays = []
+    i = 0
+    while True:
+        j = s.find("[", i)
+        if j < 0:
+            break
+        try:
+            obj, end = dec.raw_decode(s[j:])
+        except ValueError:
+            i = j + 1
+            continue
+        if isinstance(obj, list):
+            out = []
+            for item in obj:
+                if isinstance(item, str) and item.strip():
+                    out.append(item)
+                elif isinstance(item, dict) and isinstance(item.get("text"), str) and item["text"].strip():
+                    out.append(item["text"])
+            if out:
+                arrays.append(out)
+        i = j + max(1, int(end))
+    return arrays
+
+
 def extract_candidate_texts(raw_content):
-    """契约 §3.2：宽松解析，围栏 → 数组 → 逐行 → 整段。"""
-    s = "" if raw_content is None else str(raw_content)
-    s = RE_ZERO_WIDTH.sub("", s).strip()
+    """契约 §3.2：宽松解析，围栏 → 数组 → 逐行 → 整段。
+    兼容 Qwen 等推理模型：剥离 <think>…</think>/残留 </think> 标签；正文里出现多个 JSON 数组时取最后一个合法数组
+    （前面的通常是思考草稿）；数组里引号被写成 ""…"" 时先修复再解析；仍不行再从引号串里捞候选。"""
+    s = _strip_think_markup(raw_content).strip()
+    if not s:
+        return []
+    # ① 所有语法合法的 JSON 数组，取最后一个（最终答案）
+    arrays = _decode_json_arrays(s)
+    if arrays:
+        return arrays[-1]
+    # ② 修复被写成 ""…"" 的数组（推理模型吐字时的重复引号）
+    for m in re.finditer(r"\[[^\[\]]*\]", s, re.S):
+        seg = m.group(0)
+        if '""' not in seg:
+            continue
+        for variant in (seg.replace('""', '"'),):
+            try:
+                obj = json.loads(variant)
+            except ValueError:
+                continue
+            if isinstance(obj, list):
+                out = [x for x in obj if isinstance(x, str) and x.strip()]
+                if out:
+                    arrays.append(out)
+    if arrays:
+        return arrays[-1]
+    # ③ 看起来是（坏掉的）JSON 数组：直接从成对的 ASCII 双引号里捞候选，过滤空串/标记
+    looks_json = s.lstrip().startswith("[") or "```json" in s or "]```" in s or "**/" in s
+    if looks_json:
+        quoted = []
+        seen = set()
+        for m in RE_JSON_STR.finditer(s):
+            raw = m.group(1)
+            try:
+                val = json.loads('"' + raw + '"')
+            except Exception:
+                val = raw
+            val = val.strip()
+            if not val or val in seen:
+                continue
+            if re.fullmatch(r"(?i)json|js|\*\*/|```\w*", val):
+                continue
+            seen.add(val)
+            quoted.append(val)
+        if quoted:
+            return quoted
+    # ④ 原逻辑：去围栏、按行拆
     no_fence = re.sub(r"^\x60\x60\x60[a-zA-Z]*\s*", "", s)
     no_fence = re.sub(r"\x60\x60\x60\s*$", "", no_fence)
     no_fence = no_fence.replace("\x60\x60\x60", "").strip()
-    start = no_fence.find("[")
-    end = no_fence.rfind("]")
-    if start >= 0 and end > start:
+    z = no_fence.find("[")
+    e = no_fence.rfind("]")
+    if z >= 0 and e > z:
         try:
-            arr = json.loads(no_fence[start:end + 1])
+            arr = json.loads(no_fence[z:e + 1])
         except ValueError:
             arr = None
         if isinstance(arr, list):
             out = []
             for item in arr:
-                if isinstance(item, str):
+                if isinstance(item, str) and item.strip():
                     out.append(item)
-                elif isinstance(item, dict) and isinstance(item.get("text"), str):
+                elif isinstance(item, dict) and isinstance(item.get("text"), str) and item["text"].strip():
                     out.append(item["text"])
             if out:
                 return out
-    lines = [l.strip() for l in no_fence.split("\n")]
-    lines = [l for l in lines if l]
+    lines = []
+    for l in no_fence.split("\n"):
+        l = l.strip()
+        if not l:
+            continue
+        if re.fullmatch(r"(?i)</?think(?:ing)?>|\*\*/|```\w*|json|js|\[\]?", l):
+            continue
+        lines.append(l)
     if len(lines) > 1:
         return lines
-    return [no_fence] if no_fence else []
+    return [lines[0]] if lines else []
 
 
 def sentence_split(s):
@@ -719,8 +817,19 @@ def clean_candidate(raw, cfg):
     s = "" if raw is None else str(raw)
     # C1
     s = RE_ZERO_WIDTH.sub("", s)
+    if re.search(r"(?i)</?think(?:ing)?>", s):
+        # 候选里混进推理残留：只取最后一个闭标签之后；若只剩标签则丢弃
+        s = _strip_think_markup(s)
+        if not s.strip():
+            return None
     s = re.sub(r"\r\n?", "\n", s)
     s = re.sub(r"\s+", " ", s).strip()
+    # 去掉推理服务偶尔包在候选外面的 markdown 小尾巴：**/ ```json ```js 等
+    s = re.sub(r"^\*\*/\s*", "", s)
+    s = re.sub(r"^\x60\x60\x60(?:json|js|javascript)?\s*", "", s, flags=re.I)
+    s = re.sub(r"\s*\*\*/\s*\x60\x60\x60(?:json|js|javascript)?\s*$", "", s, flags=re.I)
+    s = re.sub(r"\s*\x60\x60\x60(?:json|js|javascript)?\s*$", "", s, flags=re.I)
+    s = s.strip()
     # C2
     s = RE_FENCE.sub("", s).strip()
     for _ in range(2):
@@ -2215,7 +2324,7 @@ class Overlay:
 
         # 底栏：左下角「关闭」（与手机端一致），右下角只留「换一批」；中间是状态提示
         footer = tk.Frame(self.win, bg=self.BG)
-        footer.pack(fill="x", padx=8, pady=(1, 6))
+        footer.pack(fill="x", padx=8, pady=(1, 4))
         close_btn = self._button(footer, "关闭", self.hide)
         close_btn.pack(side="left")
         self.regenerate_btn = self._button(footer, "换一批", self.app.regenerate)
@@ -2224,10 +2333,10 @@ class Overlay:
                                      justify="left", wraplength=self.WIDTH - 190,
                                      font=("Microsoft YaHei UI", 8))
         self.status_label.pack(side="left", fill="x", expand=True, padx=(8, 6))
+        # 底部补充提示：平时不占位（避免面板底部留白），只有出错/提示带第二行说明时才临时出现
         self.hint_label = tk.Label(self.win, text="", bg=self.BG, fg="#7c8492", anchor="w",
                                    justify="left", wraplength=self.WIDTH - 24,
                                    font=("Microsoft YaHei UI", 7))
-        self.hint_label.pack(fill="x", padx=12, pady=(0, 4))
 
         self.win.bind("<Up>", lambda e: self.move(-1))
         self.win.bind("<Down>", lambda e: self.move(1))
@@ -2237,6 +2346,19 @@ class Overlay:
         self.win.bind("<Key-1>", lambda e: self.app.insert(0))
         self.win.bind("<Key-2>", lambda e: self.app.insert(1))
         self.win.bind("<Key-3>", lambda e: self.app.insert(2))
+
+    def set_hint(self, text):
+        """底部补充说明：空文本时不占任何高度；非空才临时显示一行/两行。"""
+        text = str(text or "")
+        try:
+            self.set_hint(text)
+            if text.strip():
+                if not self.hint_label.winfo_ismapped():
+                    self.hint_label.pack(fill="x", padx=12, pady=(0, 4))
+            else:
+                self.hint_label.pack_forget()
+        except Exception:
+            pass
 
     def _prepare_window(self):
         self.win.geometry("%dx%d+%d+%d" % (self.WIDTH, 260, -32000, -32000))
@@ -2298,7 +2420,7 @@ class Overlay:
         self.cards[2]["text"].configure(text="右键「续」球 / 托盘图标：打开设置、退出")
         self.meta_label.configure(text="后台待命中", fg=self.MUTED)
         self.status_label.configure(text="选中后点卡片写入，右键只复制。")
-        self.hint_label.configure(text="")
+        self.set_hint("")
         self.show(min_height=168)
         try:
             self.win.after(int(seconds * 1000), self.hide)
@@ -2327,8 +2449,8 @@ class Overlay:
         self._reset_cards()
         self.cards[0]["text"].configure(text="正在续写…")
         self.meta_label.configure(text="请求中", fg=self.MUTED)
-        self.status_label.configure(text="正在请求模型；等三条候选出来再选。")
-        self.hint_label.configure(text="Esc 可关掉面板")
+        self.status_label.configure(text="正在请求模型；等三条候选出来再选。　Esc 可关掉面板")
+        self.set_hint("")
         self.show()
 
     def show_result(self, res):
@@ -2346,7 +2468,7 @@ class Overlay:
         src_txt = (" · 上文：" + src) if src else ""
         self.meta_label.configure(text="%s · 用时 %.1f 秒%s%s" % (style_label_zh(res.get("style")), float(res.get("elapsed_ms") or 0) / 1000.0, badge, src_txt), fg=self.MUTED)
         self.status_label.configure(text="点一张卡片直接回填；↑↓ 选、Enter 确认；右键只复制。")
-        self.hint_label.configure(text="")
+        self.set_hint("")
         self.select(0, repaint=False)
         self._paint(self.index)
         self.show()
@@ -2357,13 +2479,13 @@ class Overlay:
             self._reset_cards()
         self.meta_label.configure(text="出错了", fg=self.ERR)
         self.status_label.configure(text=str(message))
-        self.hint_label.configure(text=str(next_text))
+        self.set_hint(str(next_text))
         self.show()
 
     def show_note(self, message, next_text=""):
         self.meta_label.configure(text="提示", fg=self.MUTED)
         self.status_label.configure(text=str(message))
-        self.hint_label.configure(text=str(next_text))
+        self.set_hint(str(next_text))
         self.show()
 
     def on_click(self, index):
@@ -3579,7 +3701,7 @@ class MuseWriteApp:
                                           "style": self.cfg.get("style_preset")})
                 self.overlay.status_label.configure(
                     text=str(res.get("message_zh")) + "（先给你已有的 " + str(len(partial)) + " 条）")
-                self.overlay.hint_label.configure(text=str(res.get("next_zh") or ""))
+                self.overlay.set_hint(str(res.get("next_zh") or ""))
                 return
             self.overlay.show_error(res.get("message_zh") or error_text("MW-E999"),
                                     res.get("next_zh") or "")
