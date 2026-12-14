@@ -2,7 +2,7 @@
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
      xmlns:bal="http://wixtoolset.org/schemas/v4/wxs/bal">
   <Bundle Name="灵感续 MuseWrite"
-          Version="1.0.38"
+          Version="1.0.41"
           Manufacturer="MuseWrite"
           UpgradeCode="c4b7e2d5-93a1-4f06-b8e3-51d2c7a9f684">
     <BootstrapperApplication>
@@ -11,7 +11,7 @@
                                               ShowVersion="yes" />
     </BootstrapperApplication>
     <Chain>
-      <MsiPackage Id="MainMsi" SourceFile="MuseWrite-1.0.38.msi" Vital="yes" Compressed="yes" />
+      <MsiPackage Id="MainMsi" SourceFile="MuseWrite-1.0.41.msi" Vital="yes" Compressed="yes" />
     </Chain>
   </Bundle>
 </Wix>
