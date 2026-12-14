@@ -82,6 +82,8 @@ class SettingsActivity : Activity() {
         setContentView(buildUi())
         bindValues()
         bindUiChecks()
+        // 启动即自动探测/申请 Shizuku（与 root 自动探测一致），无需用户找探测按钮
+        runCatching { probeBridge() }
     }
 
     override fun onDestroy() {
@@ -108,21 +110,12 @@ class SettingsActivity : Activity() {
         val statusActions = LinearLayout(this)
         statusActions.orientation = LinearLayout.HORIZONTAL
         statusActions.setPadding(0, UiKit.dp(this, 6f), 0, 0)
-        statusActions.addView(UiKit.button(this, "重新探测通道", false) { probeBridge() })
-        statusActions.addView(UiKit.spacer(this, 8f))
-        statusActions.addView(UiKit.button(this, "去授权（Sui）", false) { dialSui() })
-        statusActions.addView(UiKit.spacer(this, 8f))
-        statusActions.addView(UiKit.button(this, "无障碍设置", false) {
+        statusActions.addView(UiKit.button(this, "无障碍授权", true) {
             runCatching { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
         })
+        statusActions.addView(UiKit.spacer(this, 8f))
+        statusActions.addView(UiKit.button(this, "灵动岛授权", true) { openLivePromotionSettings() })
         root.addView(statusActions)
-        // 跳转获取权限：打开 Sui / Shizuku 管理器让用户给本应用授权；没有安装管理器则落到应用详情
-        val grantRow = LinearLayout(this)
-        grantRow.orientation = LinearLayout.HORIZONTAL
-        grantRow.addView(UiKit.button(this, "打开 Sui / Shizuku 授权", true) { openSuiOrShizuku() })
-        grantRow.addView(UiKit.spacer(this, 8f))
-        grantRow.addView(UiKit.button(this, "系统实时活动设置", false) { openLivePromotionSettings() })
-        root.addView(grantRow)
 
         // 连接
         root.addView(section("连接"))
