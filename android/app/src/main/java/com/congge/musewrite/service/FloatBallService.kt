@@ -64,6 +64,7 @@ class FloatBallService : Service() {
         const val ACTION_TOGGLE_BALL = "com.congge.musewrite.action.TOGGLE_BALL"
     const val ACTION_SHOW_PANEL = "com.congge.musewrite.action.SHOW_PANEL"
     const val ACTION_OPEN_SETTINGS = "com.congge.musewrite.action.OPEN_SETTINGS"
+    const val ACTION_CLIPBOARD_RESULT = "com.congge.musewrite.action.CLIPBOARD_RESULT"
 
         private const val CHANNEL_ID = "musewrite_ball"
         private const val NOTIF_ID = 1001
@@ -110,6 +111,16 @@ class FloatBallService : Service() {
     private var islandLp: WindowManager.LayoutParams? = null
     private var islandText: android.widget.TextView? = null
     private var lastResult: Contract.GenerateResult.Ok? = null
+    // Android 10+ 剪贴板读取中转：透明 Activity 读到的文字 + 时间
+    @Volatile private var gatedClip: String = ""
+    @Volatile private var gatedClipAt: Long = 0L
+    @Volatile private var clipboardGateTriedAt: Long = 0L
+    // 系统实时活动通知状态（Android 16 Live Updates）
+    private var liveTitle: String = "灵感续 · 待命"
+    private var liveText: String = "点按通知打开；悬浮球/灵动岛可生成三条候选"
+    private var liveShort: String = "灵感续"
+    private var liveProgress: Int = 100
+    private var liveIndeterminate: Boolean = false
 
     override fun onCreate() {
         super.onCreate()
@@ -137,6 +148,12 @@ class FloatBallService : Service() {
             ACTION_TOGGLE_BALL -> toggleBall()
             ACTION_SHOW_PANEL -> togglePanelFromNotice()
             ACTION_OPEN_SETTINGS -> openSettings()
+            ACTION_CLIPBOARD_RESULT -> {
+                gatedClip = intent.getStringExtra("clip") ?: ""
+                gatedClipAt = System.currentTimeMillis()
+                log.i("ui", "剪贴板中转返回 len=" + gatedClip.length)
+                startGenerate(intent.getStringExtra("prompt") ?: "")
+            }
             else -> {
                 if (canOverlay()) {
                     if (cfg.floatBallEnabled) { if (ball == null) showBall() } else removeBall()
@@ -209,6 +226,26 @@ class FloatBallService : Service() {
         )
     }
 
+    @android.annotation.TargetApi(36)
+    private fun applyLiveStyle(b: Notification.Builder) {
+        // Android 16 Live Updates：把带进度的 promoted ongoing 通知交给系统渲染成状态栏/锁屏/灵动岛实时活动
+        val ps = Notification.ProgressStyle()
+        ps.setStyledByProgress(true)
+        ps.setProgressIndeterminate(liveIndeterminate)
+        runCatching { ps.setProgress(liveProgress.coerceIn(0, 100)) }
+        b.setStyle(ps)
+        runCatching { b.setShortCriticalText(liveShort) }
+        b.setOngoing(true)
+        b.setCategory(Notification.CATEGORY_PROGRESS)
+        // 部分 SDK 36 stub 未公开此方法，运行时存在则调用
+        for (name in listOf("setRequestPromotedOngoing", "setPromotedOngoing")) {
+            runCatching {
+                val m = b.javaClass.getMethod(name, java.lang.Boolean.TYPE)
+                m.invoke(b, java.lang.Boolean.TRUE)
+            }
+        }
+    }
+
     private fun buildNotification(): Notification {
         val open = PendingIntent.getActivity(
             this, 1, Intent(this, MainActivity::class.java),
@@ -217,13 +254,21 @@ class FloatBallService : Service() {
         val icon = Icon.createWithResource(this, R.drawable.ic_stat_notify)
         val b = Notification.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_notify)
-            .setContentTitle(getString(R.string.notif_title))
-            .setContentText(getString(R.string.notif_text))
+            .setContentTitle(liveTitle)
+            .setContentText(liveText)
             .setContentIntent(open)
             .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setShowWhen(false)
+        val wantIsland = uiPrefs().getBoolean("ui_island_enabled", true)
+        if (android.os.Build.VERSION.SDK_INT >= 36) {
+            if (wantIsland) {
+                runCatching { applyLiveStyle(b) }.onFailure { log.w("ui", "live style failed " + (it.message ?: "")) }
+            }
+        } else if (wantIsland && liveIndeterminate) {
+            b.setProgress(0, 0, true)
+        }
         if (cfg.notificationEnabled) {
-            // 通知栏快捷操作：每一项都可在设置 →「悬浮入口（可多选）」里单独开关（默认全开）
-            // 用系统 Notification.Action / PendingIntent 实现，不需要 Shizuku、不需要读别人的通知。
             val up = uiPrefs()
             if (up.getBoolean("notif_action_generate", true))
                 b.addAction(Notification.Action.Builder(icon, "生成三条", pending(ACTION_GENERATE)).build())
@@ -239,7 +284,7 @@ class FloatBallService : Service() {
         return b.build()
     }
 
-    /** 设置保存后刷新常驻通知（按钮增减立即生效，不用等重启）。 */
+    /** 设置保存后刷新常驻通知（按钮增减/实时活动状态立即生效）。 */
     private fun refreshNotification() {
         if (!running) return
         runCatching {
@@ -250,21 +295,36 @@ class FloatBallService : Service() {
 
     /** 通知栏「候选面板」按钮：有上批结果就重新展示；再点一次收起。 */
     private fun togglePanelFromNotice() {
-        if (panel != null) {
-            removePanel()
-            return
-        }
+        if (panel != null) { removePanel(); return }
         val last = lastResult
         if (last != null) showResult(last) else showIdlePanel()
     }
 
-    // ---------- 灵动岛胶囊（顶部状态条） ----------
     private fun uiPrefs() = getSharedPreferences("musewrite_ui", MODE_PRIVATE)
 
     private fun islandIdleText(): String = "● 灵感续 · " + generator.styleShortLabel(currentStyle)
 
     private fun setIslandState(text: String) {
         runCatching { islandText?.text = text }
+        // 同步成系统实时活动通知的标题/进度：生成中=不确定进度，完成=100%，出错=0%
+        if (text.contains("续写中") || text.contains("读取剪贴板")) {
+            liveIndeterminate = true; liveProgress = 0; liveShort = "续写中"
+            liveTitle = if (text.contains("读取")) "灵感续 · 读取剪贴板" else "灵感续 · 正在续写"
+            liveText = "正在生成三条候选，可点「候选面板」或等待完成"
+        } else if (text.contains("已出")) {
+            liveIndeterminate = false; liveProgress = 100; liveShort = "已出候选"
+            liveTitle = "灵感续 · 已出候选"
+            liveText = text.replace("● 灵感续 · ", "") + "，点开查看/回填；下拉可用快捷按钮"
+        } else if (text.contains("出错")) {
+            liveIndeterminate = false; liveProgress = 0; liveShort = "出错了"
+            liveTitle = "灵感续 · 出错了"
+            liveText = "这次没拿到候选，点开面板看原因或再试一次"
+        } else {
+            liveIndeterminate = false; liveProgress = 100; liveShort = "灵感续"
+            liveTitle = text.replace("● ", "")
+            liveText = "点按通知可打开；悬浮球/灵动岛可生成三条候选"
+        }
+        refreshNotification()
     }
 
     private fun removeIsland() {
@@ -274,8 +334,7 @@ class FloatBallService : Service() {
         islandText = null
     }
 
-    /** 普通应用没法改系统状态栏（苹果式硬件岛），这里用顶部居中的小胶囊浮窗模拟「灵动岛」：
-     *  只占很小一块，不挡底部输入框/键盘；点按生成，长按进设置。 */
+    /** 低版本（无 Android 16 Live Updates）退回顶部胶囊浮窗；Android 16+ 用系统实时活动通知，不画它。 */
     private fun showIsland() {
         if (island != null || !canOverlay()) return
         val pill = android.widget.TextView(this)
@@ -304,16 +363,19 @@ class FloatBallService : Service() {
         lp.y = UiKit.dp(this, 8f)
         runCatching { wm.addView(pill, lp) }.onSuccess {
             island = pill; islandLp = lp; islandText = pill
-            log.i("ui", "island shown")
+            log.i("ui", "island overlay shown (API<36)")
         }.onFailure { log.w("ui", "island add failed " + (it.message ?: "")) }
     }
 
     private fun syncIsland() {
-        if (uiPrefs().getBoolean("ui_island_enabled", true)) {
+        val want = uiPrefs().getBoolean("ui_island_enabled", true)
+        // Android 16+：灵动岛走系统实时活动通知（ProgressStyle promoted ongoing）；低版本退回顶部胶囊。
+        if (want && android.os.Build.VERSION.SDK_INT < 36) {
             if (island == null) showIsland()
         } else {
             removeIsland()
         }
+        if (!want) setIslandState("● 灵感续 · " + generator.styleShortLabel(currentStyle))
     }
 
     private fun simpleNotification(): Notification =
@@ -790,19 +852,36 @@ class FloatBallService : Service() {
         if (context.isNotEmpty()) lastSourceLabel = "输入框"
         log.i("ui", "取材来源=" + src + " 无障碍=" + (if (read.ok) read.context.length else "失败(" + read.code + ")"))
         if (context.isEmpty() && (src == "auto" || src == "clipboard")) {
-            // 有些编辑器（MT 文本编辑器就是）不把正文暴露给无障碍，只能退一步用剪贴板里的文字当上文
-            val clip = runCatching {
+            // Android 10+ 后台服务读 primaryClip 恒为空：先后台直读，读不到再短暂拉起透明 Activity 到前台读一次回传。
+            val now = System.currentTimeMillis()
+            val direct = runCatching {
                 val cm = getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
                 cm.primaryClip?.getItemAt(0)?.coerceToText(this)?.toString().orEmpty()
             }.getOrDefault("")
+            val clip = when {
+                direct.trim().isNotEmpty() -> direct
+                now - gatedClipAt < 8000L -> gatedClip
+                else -> ""
+            }
+            log.i("ui", "剪贴板读取 direct=" + direct.length + " gated=" + (if (now - gatedClipAt < 8000L) gatedClip.length else -1) + " sinceTry=" + (now - clipboardGateTriedAt))
             if (clip.trim().isNotEmpty()) {
                 context = com.congge.musewrite.core.ContextWindow.extract(clip, clip.length, cfg.contextChars)
                 lastSourceLabel = "剪贴板"
                 log.i("ui", "无障碍读不到正文，改用剪贴板作上文 len=" + context.length)
+            } else {
+                log.w("ui", "剪贴板没有可用文字")
+                if (now - clipboardGateTriedAt > 5000L) {
+                    clipboardGateTriedAt = now
+                    log.i("ui", "拉起透明剪贴板读取中转")
+                    runCatching {
+                        startActivity(Intent(this, com.congge.musewrite.ui.ClipboardActivity::class.java)
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                            .putExtra("prompt", prompt))
+                    }.onFailure { log.w("ui", "clipboard gate launch failed " + (it.message ?: "")) }
+                    setIslandState("◌ 灵感续 · 读取剪贴板…")
+                    return
+                }
             }
-        }
-        if (context.isEmpty() && (src == "auto" || src == "clipboard")) {
-            log.w("ui", "剪贴板没有可用文字")
         }
         if (context.isEmpty() && (src == "auto" || src == "file")) {
             // 第三种来源：用户在设置里指定的文件（MT 这类自绘编辑器只能这样）

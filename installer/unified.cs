@@ -19,7 +19,7 @@ namespace MuseWriteLauncher
 {
     static class Program
     {
-        const string VER = "1.0.60";
+        const string VER = "1.0.61";
         const string PAYLOAD = "payload.zip";
         static readonly Color ACCENT = Color.FromArgb(0x2F, 0x6F, 0x5B);
         static readonly Color MUTED = Color.FromArgb(0x6B, 0x72, 0x80);

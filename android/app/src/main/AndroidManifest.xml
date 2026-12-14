@@ -65,6 +65,15 @@
             </intent-filter>
         </receiver>
 
+        <!-- 透明中转：Android 10+ 后台服务读不到剪贴板，短暂成为前台读一次再回传 -->
+        <activity
+            android:name=".ui.ClipboardActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
         <!-- 悬浮球 + 候选面板：前台服务保活（targetSdk 34 需 specialUse 类型） -->
         <service
             android:name=".service.FloatBallService"
