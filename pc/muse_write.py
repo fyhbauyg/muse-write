@@ -60,7 +60,7 @@ from datetime import datetime
 REPO_URL = "https://github.com/fyhbauyg/muse-write"
 APP_NAME = "灵感续"
 APP_ID = "MuseWrite"
-VERSION = "1.0.78"
+VERSION = "1.0.80"
 CONTRACT_VERSION = 1
 CANDIDATE_COUNT = 3
 USER_AGENT = "MuseWrite/1.0 (pc)"
@@ -346,6 +346,50 @@ def validate_config(cfg, schema=None):
     return problems
 
 
+def mask_key(key):
+    k = str(key or "").strip()
+    if len(k) <= 8:
+        return k[:2] + "******" + k[-1:] if k else ""
+    return k[:6] + "******" + k[-4:]
+
+
+def key_vault_entry(key, remark="", active=False):
+    return {"key": str(key or "").strip(), "remark": str(remark or "").strip(), "active": bool(active)}
+
+
+def normalize_key_vault(raw, vendor="custom", fallback_key=""):
+    """{vendor: [{key,remark,active}]}；兼容旧版 {vendor: "单个key"}，并迁移旧 api_key。"""
+    out = {}
+    parsed = raw
+    if isinstance(raw, str):
+        try:
+            parsed = json.loads(raw or "{}")
+        except Exception:
+            parsed = {}
+    if isinstance(parsed, dict):
+        for vid, val in parsed.items():
+            items = []
+            if isinstance(val, str):
+                if val.strip(): items.append(key_vault_entry(val, "", True))
+            elif isinstance(val, list):
+                for it in val:
+                    if isinstance(it, str):
+                        if it.strip(): items.append(key_vault_entry(it, "", False))
+                    elif isinstance(it, dict) and str(it.get("key") or "").strip():
+                        items.append(key_vault_entry(it.get("key"), it.get("remark", ""), it.get("active", False)))
+            if items:
+                out[str(vid)] = items
+    vid = str(vendor or "custom")
+    if vid not in out and str(fallback_key or "").strip():
+        out[vid] = [key_vault_entry(fallback_key, "", True)]
+    # 每个厂商恰好一条 active；没有就第一条 active
+    for items in out.values():
+        act = [i for i, e in enumerate(items) if e.get("active")]
+        for i, e in enumerate(items):
+            e["active"] = (i == (act[0] if act else 0))
+    return out
+
+
 def sanitize_config(raw, warn=None):
     """未知字段丢弃（记 WARN），缺失字段补默认值，类型救不回来的交给校验报错。"""
     cfg = dict(DEFAULT_CONFIG)
@@ -364,11 +408,10 @@ def sanitize_config(raw, warn=None):
         cfg["api_host"], cfg["api_path"] = h0, p0
     if isinstance(raw, dict) and "endpoint" not in raw and ("api_host" in raw or "api_path" in raw):
         cfg["endpoint"] = api_compose(cfg.get("api_host"), cfg.get("api_path"))
-    # 多 key：每个厂商预设各自保存 key；旧配置把现有 key 归到当前 vendor_preset
-    if isinstance(raw, dict) and "api_key_by_vendor" not in raw:
-        old_key = str(cfg.get("api_key") or "").strip()
-        vid = str(cfg.get("vendor_preset") or "custom")
-        cfg["api_key_by_vendor"] = json.dumps({vid: old_key} if old_key else {}, ensure_ascii=False)
+    # 多 key：每个厂商一个 [{key,remark,active}] 列表；兼容旧单 key / 旧字符串映射
+    old_key = str(cfg.get("api_key") or "").strip(); vid = str(cfg.get("vendor_preset") or "custom")
+    vault = normalize_key_vault(cfg.get("api_key_by_vendor") if isinstance(raw, dict) and "api_key_by_vendor" in raw else ("{}" if raw is None else None), vid, old_key)
+    cfg["api_key_by_vendor"] = json.dumps(vault, ensure_ascii=False)
     # endpoint 始终与主机+路径保持一致（若提供了 host/path）
     if str(cfg.get("api_host") or "").strip() or str(cfg.get("api_path") or "").strip():
         cfg["endpoint"] = api_compose(cfg.get("api_host"), cfg.get("api_path"))
@@ -2670,7 +2713,7 @@ FIELD_TABS = [
         ("api_host", "API 主机", "str", "如 http://127.0.0.1:8080/v1 或 https://api.deepseek.com。默认留空；填了主机后空路径会自动补全 /chat/completions"),
         ("api_path", "API 路径", "str", "如 /chat/completions。留空时按主机自动补全；也可以直接粘贴完整接口到主机，系统会自动拆成主机+路径"),
         ("model", "模型名", "model", "从 /v1/models 拉取；取不到可直接手填"),
-        ("api_key", "密钥", "secret", "当前厂商的 API Key；填了就用，留空就不发 Authorization；日志里一律打码。每个厂商预设各自保存自己的 key，切换厂商自动换回"),
+        ("api_key", "API 密钥", "keymanager", "当前厂商的密钥列表：掩码展示 Key 与备注，可添加/编辑/删除，点「使用」切换当前生效 Key；每个厂商各自保存自己的列表"),
         ("api_key_by_vendor", "各厂商密钥", "hidden", ""),
         ("request_extra_headers", "追加请求头", "headers", "每行一个：键 = 值；键名不能是 Authorization / Content-Type"),
         ("allow_insecure_http", "允许非环回 http", "bool", "环回地址（127.0.0.1 / localhost）永远允许"),
@@ -2858,15 +2901,10 @@ class SettingsDialog:
         self.schema = load_schema() or {}
         self.vendors = load_vendors()
         self.vendor_by_label = {v.get("name", v["id"]): v for v in self.vendors}
-        try:
-            self.key_by_vendor = json.loads(str(self.cfg.get("api_key_by_vendor") or "{}"))
-            if not isinstance(self.key_by_vendor, dict): self.key_by_vendor = {}
-        except Exception:
-            self.key_by_vendor = {}
         old_vid = str(self.cfg.get("vendor_preset") or "custom")
         old_key = str(self.cfg.get("api_key") or "").strip()
-        if old_key and old_vid not in self.key_by_vendor:
-            self.key_by_vendor[old_vid] = old_key
+        self.key_by_vendor = normalize_key_vault(self.cfg.get("api_key_by_vendor"), old_vid, old_key)
+        self.key_rows_frame = None
         self.enums = {}
         for key, spec in (self.schema.get("properties") or {}).items():
             if isinstance(spec, dict) and isinstance(spec.get("enum"), list):
@@ -2964,6 +3002,7 @@ class SettingsDialog:
         if "api_path" in self.vars:
             self.vars["api_path"].trace_add("write", self._on_api_field_changed)
         self._update_api_preview()
+        self._refresh_key_manager()
         self._select_page(0)
 
     def _on_api_field_changed(self, *args):
@@ -3051,6 +3090,10 @@ class SettingsDialog:
             options = [str(value)] if value else []
             var = tk.StringVar(value=str(value if value is not None else ""))
             widget = ttk.Combobox(parent, textvariable=var, values=options, state="normal")
+        elif kind == "keymanager":
+            var = None
+            widget = ttk.Frame(parent, style="Card.TFrame")
+            self.key_rows_frame = widget
         elif kind == "secret":
             var = tk.StringVar(value=str(value or ""))
             widget = ttk.Entry(parent, textvariable=var, show="*")
@@ -3115,25 +3158,14 @@ class SettingsDialog:
         v = self.vendor_by_label.get(var.get()) if var is not None else None
         if not v:
             return
-        # 先把当前输入框里的 key 存回旧厂商，再载入新厂商的 key
-        old_id = str(self.cfg.get("vendor_preset") or "custom")
-        cur_cfg = dict(self.cfg)
-        # 以控件当前值计算旧 key（collect 前的原始字符串）
-        if "api_key" in self.vars:
-            self.key_by_vendor[old_id] = (self.vars["api_key"].get() or "").strip()
         new_id = str(v.get("id"))
-        if "api_key" in self.vars:
-            self.vars["api_key"].set(str(self.key_by_vendor.get(new_id) or ""))
         self.cfg["vendor_preset"] = new_id
         if v.get("id") == "custom":
             if "api_host" in self.vars:
                 self.vars["api_host"].set("")
             if "api_path" in self.vars:
                 self.vars["api_path"].set("")
-            try:
-                self.status.configure(text="自定义：API 主机与 API 路径已清空；输入 API 主机后会自动补全 /chat/completions，点「保存」生效。")
-            except Exception:
-                pass
+            self._refresh_key_manager()
             return
         host = str(v.get("api_host") or "")
         path = str(v.get("api_path") or "")
@@ -3164,6 +3196,82 @@ class SettingsDialog:
             self.status.configure(text=msg)
         except Exception:
             pass
+
+        self._refresh_key_manager()
+
+    def _refresh_key_manager(self):
+        """当前厂商的 Key 列表（DeepSeek 开放平台风格）：掩码 Key | 备注 | 使用/当前 | 编辑 | 删除。"""
+        frame = getattr(self, "key_rows_frame", None)
+        if frame is None:
+            return
+        for w in frame.winfo_children():
+            w.destroy()
+        vid = str(self.cfg.get("vendor_preset") or "custom")
+        items = self.key_by_vendor.get(vid, [])
+        if not items:
+            ttk.Label(frame, text="还没有 API Key，点下方「＋ 添加 API 密钥」。", style="Hint.TLabel").grid(row=0, column=0, columnspan=4, sticky="w", pady=(0, 4))
+        head_row = 0 if not items else 0
+        if items:
+            ttk.Label(frame, text="Key（掩码）", style="Hint.TLabel").grid(row=0, column=0, sticky="w")
+            ttk.Label(frame, text="备注", style="Hint.TLabel").grid(row=0, column=1, sticky="w", padx=(12, 12))
+            ttk.Label(frame, text="操作", style="Hint.TLabel").grid(row=0, column=2, sticky="w")
+        start = 1
+        for i, e in enumerate(items):
+            ttk.Label(frame, text=mask_key(e.get("key")), style="Card.TLabel").grid(row=start + i, column=0, sticky="w", pady=2)
+            ttk.Label(frame, text=str(e.get("remark") or "无备注"), style="Card.TLabel").grid(row=start + i, column=1, sticky="w", padx=(12, 12), pady=2)
+            btns = ttk.Frame(frame, style="Card.TFrame")
+            btns.grid(row=start + i, column=2, sticky="w", pady=2)
+            if e.get("active"):
+                ttk.Label(btns, text="● 当前使用", foreground=MW_PALETTE["accent"]).pack(side="left", padx=(0, 6))
+            else:
+                ttk.Button(btns, text="使用", width=5, command=lambda ix=i: self._key_set_active(ix)).pack(side="left", padx=(0, 4))
+            ttk.Button(btns, text="编辑", width=5, command=lambda ix=i: self._key_edit_dialog(ix)).pack(side="left", padx=(0, 4))
+            ttk.Button(btns, text="删除", width=5, command=lambda ix=i: self._key_delete(ix)).pack(side="left")
+        ttk.Button(frame, text="＋ 添加 API 密钥", command=lambda: self._key_edit_dialog(None)).grid(row=start + len(items), column=0, columnspan=2, sticky="w", pady=(8, 2))
+
+    def _key_set_active(self, index):
+        vid = str(self.cfg.get("vendor_preset") or "custom")
+        items = self.key_by_vendor.get(vid, [])
+        for i, e in enumerate(items):
+            e["active"] = (i == index)
+        self._refresh_key_manager()
+
+    def _key_delete(self, index):
+        vid = str(self.cfg.get("vendor_preset") or "custom"); items = self.key_by_vendor.get(vid, [])
+        if not (0 <= index < len(items)): return
+        e = items[index]
+        if not messagebox.askyesno(APP_NAME, "确定删除 " + mask_key(e.get("key")) + "（" + str(e.get("remark") or "无备注") + "）？"):
+            return
+        items.pop(index)
+        if items and not any(x.get("active") for x in items): items[0]["active"] = True
+        if not items: self.key_by_vendor.pop(vid, None)
+        self._refresh_key_manager()
+
+    def _key_edit_dialog(self, index):
+        vid = str(self.cfg.get("vendor_preset") or "custom"); items = self.key_by_vendor.get(vid, [])
+        existing = items[index] if index is not None and 0 <= index < len(items) else None
+        win = tk.Toplevel(self.win); win.title("编辑 API 密钥" if existing else "添加 API 密钥"); win.configure(bg=self.WIN_BG); win.transient(self.win); win.resizable(False, False)
+        frm = ttk.Frame(win, style="Card.TFrame", padding=18); frm.pack(fill="both", expand=True, padx=12, pady=12)
+        ttk.Label(frm, text="API Key（保存后列表中只显示掩码）", style="Card.TLabel").grid(row=0, column=0, sticky="w")
+        key_var = tk.StringVar(value=str(existing.get("key") if existing else ""))
+        key_entry = ttk.Entry(frm, textvariable=key_var, width=56); key_entry.grid(row=1, column=0, sticky="ew", pady=(3, 10))
+        ttk.Label(frm, text="备注（例如：默认项目 / 小号 / 备用）", style="Card.TLabel").grid(row=2, column=0, sticky="w")
+        remark_var = tk.StringVar(value=str(existing.get("remark") if existing else ""))
+        ttk.Entry(frm, textvariable=remark_var, width=56).grid(row=3, column=0, sticky="ew", pady=(3, 12))
+        def save():
+            k = key_var.get().strip(); r = remark_var.get().strip()
+            if not k:
+                messagebox.showwarning(APP_NAME, "请填写 API Key", parent=win); return
+            if existing is None:
+                items.append(key_vault_entry(k, r, not any(x.get("active") for x in items)))
+            else:
+                existing["key"] = k; existing["remark"] = r
+            self.key_by_vendor[vid] = items
+            win.destroy(); self._refresh_key_manager()
+        bar = ttk.Frame(frm, style="Card.TFrame"); bar.grid(row=4, column=0, sticky="e")
+        ttk.Button(bar, text="取消", command=win.destroy).pack(side="right", padx=(8, 0))
+        ttk.Button(bar, text="保存", style="Accent.TButton", command=save).pack(side="right")
+        win.bind("<Return>", lambda ev: save()); win.update_idletasks(); win.grab_set(); key_entry.focus_set()
 
     def pick_file(self, key):
         var = self.vars.get(key)
@@ -3337,6 +3445,8 @@ class SettingsDialog:
                 cfg[key] = self._text_value(key)
             elif kind in ("readonly", "int_readonly", "hidden"):
                 continue
+            elif kind == "keymanager":
+                continue
             else:
                 val = (var.get() or "").strip() if var is not None else ""
                 if kind == "enum":
@@ -3349,12 +3459,13 @@ class SettingsDialog:
                 cfg[key] = val
         if "api_key_by_vendor" in self.kinds:
             cur_vid = str(cfg.get("vendor_preset") or "custom")
-            cur_key = str(cfg.get("api_key") or "").strip()
-            if cur_key:
-                self.key_by_vendor[cur_vid] = cur_key
-            else:
-                self.key_by_vendor.pop(cur_vid, None)
-            cfg["api_key_by_vendor"] = json.dumps(self.key_by_vendor, ensure_ascii=False)
+            vault = normalize_key_vault(self.key_by_vendor, cur_vid, "")
+            self.key_by_vendor = vault
+            cfg["api_key_by_vendor"] = json.dumps(vault, ensure_ascii=False)
+            items = vault.get(cur_vid, [])
+            picked = next((x for x in items if x.get("active")), items[0] if items else None)
+            cfg["api_key"] = (picked or {}).get("key", "")
+            cfg["api_key_source"] = "config" if cfg["api_key"] else cfg.get("api_key_source", "config")
         if "api_host" in self.vars or "api_path" in self.vars:
             h = (self.vars["api_host"].get() or "").strip() if "api_host" in self.vars else ""
             pp = (self.vars["api_path"].get() or "").strip() if "api_path" in self.vars else ""
