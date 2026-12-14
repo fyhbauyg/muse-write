@@ -35,3 +35,10 @@ config.json
 installer/*.msi
 installer/*-setup.exe
 installer/*.log
+
+# 统一启动器(Luauncher)构建产物
+pc/dist_onedir/
+pc/build_onedir/
+installer/payload.zip
+installer/payload_exe/
+

@@ -2,13 +2,13 @@
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
   <Package Name="灵感续 MuseWrite"
            Manufacturer="MuseWrite"
-           Version="1.0.44"
+           Version="1.0.45"
            UpgradeCode="8f3c2a41-6b7d-4e59-9a10-2c5e7b9d4a63"
            Scope="perMachine"
            Language="2052"
            Codepage="65001"
            Compressed="yes"
-           ProductCode="2d960ce9-c1fc-487f-a280-d843f10ed5b8">
+           ProductCode="798631d2-14a9-4dd7-b660-39e45062f434">
 
     <SummaryInformation Description="灵感续 MuseWrite 三句候选续写工具" />
 
@@ -31,7 +31,7 @@
   <Fragment>
     <ComponentGroup Id="AppFiles" Directory="INSTALLFOLDER">
       <Component Id="MainExe" Guid="b1d94f7a-2c58-4d3e-8f61-7a03c9b2e5d8">
-        <File Id="MuseWriteExe" Source="..\pc\dist\MuseWrite.exe" KeyPath="yes">
+        <File Id="MuseWriteExe" Source="payload_exe\MuseWrite.exe" KeyPath="yes">
           <Shortcut Id="StartMenuShortcut"
                     Directory="AppShortcutFolder"
                     Name="灵感续"
