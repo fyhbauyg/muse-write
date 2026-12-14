@@ -58,7 +58,7 @@ from datetime import datetime
 
 APP_NAME = "灵感续"
 APP_ID = "MuseWrite"
-VERSION = "1.0.14"
+VERSION = "1.0.38"
 CONTRACT_VERSION = 1
 CANDIDATE_COUNT = 3
 USER_AGENT = "MuseWrite/1.0 (pc)"
