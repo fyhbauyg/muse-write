@@ -53,7 +53,10 @@
     "log_level",
     "log_keep_days",
     "log_context",
-    "log_redact"
+    "log_redact",
+    "hotkeys_enabled",
+    "hotkey_settings",
+    "hotkey_hide"
   ],
   "properties": {
     "schema_version": {
@@ -381,6 +384,21 @@
       "description": "打码密钥，恒 true",
       "default": true,
       "const": true
+    },
+    "hotkeys_enabled": {
+      "type": "boolean",
+      "default": true,
+      "description": "快捷键总开关：只有开着时下面这些热键才生效"
+    },
+    "hotkey_settings": {
+      "type": "string",
+      "default": "Ctrl+Alt+S",
+      "description": "打开设置的热键"
+    },
+    "hotkey_hide": {
+      "type": "string",
+      "default": "Ctrl+Alt+X",
+      "description": "收起面板的热键"
     }
   }
 }

@@ -5,7 +5,7 @@
 灵感续（MuseWrite）PC 端 —— 单文件实现。
 
 契约真源：../spec/CONTRACT.md（v1 FROZEN）。本文件不得偏离契约里的：
-  1) 配置 49 字段同名同义（spec/config.schema.json）
+  1) 配置 52 字段同名同义（spec/config.schema.json）
   2) 提示词唯一真源 spec/prompt/continue_v1.txt（构建期由 shared/scripts/sync_prompt.mjs 同步到 pc/resources）
   3) 候选三句协议：宽松解析 + C1..C9 清洗 + 去重 + 四级降级
   4) PC 回填：记录前台窗口 → Ctrl+C 取选区 → 剪贴板 + Ctrl+V
@@ -60,7 +60,7 @@ from datetime import datetime
 REPO_URL = "https://github.com/fyhbauyg/muse-write"
 APP_NAME = "灵感续"
 APP_ID = "MuseWrite"
-VERSION = "1.0.41"
+VERSION = "1.0.42"
 CONTRACT_VERSION = 1
 CANDIDATE_COUNT = 3
 USER_AGENT = "MuseWrite/1.0 (pc)"
@@ -173,6 +173,9 @@ DEFAULT_CONFIG = {
     "insert_clipboard_restore": True,
     "insert_append_at_cursor": True,
     # 1.5 触发
+    "hotkeys_enabled": True,
+    "hotkey_settings": "Ctrl+Alt+S",
+    "hotkey_hide": "Ctrl+Alt+X",
     "hotkey_generate": "Ctrl+Alt+Space",
     "hotkey_insert_1": "Ctrl+Alt+1",
     "hotkey_insert_2": "Ctrl+Alt+2",
@@ -1969,8 +1972,14 @@ class Overlay:
         self.candidates = []
         self._reset_cards()
         self.cards[0]["text"].configure(text="灵感续已就绪（v" + VERSION + "）")
-        self.cards[1]["text"].configure(text="Ctrl+Alt+Space　生成三条候选")
-        self.cards[2]["text"].configure(text="Ctrl+Alt+S　打开设置")
+        if bool(self.app.cfg.get("hotkeys_enabled", True)):
+            gen = str(self.app.cfg.get("hotkey_generate") or "Ctrl+Alt+Space")
+            st = str(self.app.cfg.get("hotkey_settings") or "Ctrl+Alt+S")
+            self.cards[1]["text"].configure(text=gen + "　生成三条候选")
+            self.cards[2]["text"].configure(text=st + "　打开设置")
+        else:
+            self.cards[1]["text"].configure(text="快捷键总开关已关闭")
+            self.cards[2]["text"].configure(text="到设置 →「快捷键与触发」里打开")
         self.meta_label.configure(text="后台待命中", fg=self.MUTED)
         self.status_label.configure(text="选中后点卡片写入，右键只复制。")
         self.hint_label.configure(text=str(seconds) + " 秒后自动收起 · Ctrl+Alt+X 立即收起")
@@ -2101,7 +2110,10 @@ FIELD_TABS = [
         ("insert_clipboard_restore", "粘贴后还原剪贴板", "bool", "700ms 后把你原来的剪贴板还回去"),
         ("insert_append_at_cursor", "插在光标处", "bool", "关掉则追加到文末（PC 端由粘贴位置决定）"),
     ]),
-    ("触发", [
+    ("快捷键与触发", [
+        ("hotkeys_enabled", "启用快捷键（总开关）", "bool", "关掉后所有快捷键都不生效；托盘和悬浮面板仍可用，再打开即恢复"),
+        ("hotkey_settings", "打开设置的热键", "hotkey", "默认 Ctrl+Alt+S"),
+        ("hotkey_hide", "收起面板的热键", "hotkey", "默认 Ctrl+Alt+X"),
         ("hotkey_generate", "生成热键", "hotkey", "点「捕获」后按下组合键，例如 Ctrl+Alt+Space"),
         ("hotkey_insert_1", "选第 1 条热键", "hotkey", "默认 Ctrl+Alt+1"),
         ("hotkey_insert_2", "选第 2 条热键", "hotkey", "默认 Ctrl+Alt+2"),
@@ -2549,8 +2561,11 @@ class TrayIcon:
     def _menu(self, hwnd):
         user32 = ctypes.windll.user32
         menu = user32.CreatePopupMenu()
-        user32.AppendMenuW(menu, 0x0000, self.MENU_GENERATE, "生成三条候选（Ctrl+Alt+Space）")
-        user32.AppendMenuW(menu, 0x0000, self.MENU_SETTINGS, "设置（Ctrl+Alt+S）")
+        on = bool(self.app.cfg.get("hotkeys_enabled", True))
+        gen = str(self.app.cfg.get("hotkey_generate") or "Ctrl+Alt+Space")
+        st = str(self.app.cfg.get("hotkey_settings") or "Ctrl+Alt+S")
+        user32.AppendMenuW(menu, 0x0000, self.MENU_GENERATE, "生成三条候选（%s）" % (gen if on else "快捷键总开关已关闭"))
+        user32.AppendMenuW(menu, 0x0000, self.MENU_SETTINGS, "设置（%s）" % (st if on else "打开设置里开启快捷键"))
         user32.AppendMenuW(menu, 0x0800, 0, None)
         user32.AppendMenuW(menu, 0x0000, self.MENU_REPO, "打开项目主页 / 更新日志")
         user32.AppendMenuW(menu, 0x0800, 0, None)
@@ -2626,6 +2641,13 @@ class MuseWriteApp:
         messagebox.showwarning(APP_NAME, text)
 
     def register_hotkeys(self):
+        if not bool(self.cfg.get("hotkeys_enabled", True)):
+            try:
+                self.hotkeys.stop()
+            except Exception:
+                pass
+            self.log.info("hotkey", "总开关关闭，未注册任何热键")
+            return []
         bindings = {}
 
         def add(hotkey_id, spec, callback):
@@ -2644,8 +2666,8 @@ class MuseWriteApp:
         add(101, "Ctrl+Alt+Up", lambda: self.post(lambda: self.overlay.move(-1)))
         add(102, "Ctrl+Alt+Down", lambda: self.post(lambda: self.overlay.move(1)))
         add(103, "Ctrl+Alt+Enter", lambda: self.post(lambda: self.insert(self.overlay.index)))
-        add(104, "Ctrl+Alt+X", lambda: self.post(self.overlay.hide))
-        add(105, "Ctrl+Alt+S", lambda: self.post(self.open_settings))
+        add(104, str(self.cfg.get("hotkey_hide") or "Ctrl+Alt+X"), lambda: self.post(self.overlay.hide))
+        add(105, str(self.cfg.get("hotkey_settings") or "Ctrl+Alt+S"), lambda: self.post(self.open_settings))
         errors = self.hotkeys.start(bindings)
         for hotkey_id, label, code in errors:
             self.log.warn("hotkey", "注册失败 " + str(label) + " code=" + str(code))
@@ -3126,7 +3148,7 @@ def selftest(verbose=False):
     schema = load_schema()
     check("config.schema.json 可加载", schema is not None, find_resource("config.schema.json") or "未找到")
     required = set((schema or {}).get("required") or [])
-    check("配置字段数与契约一致（49）", len(DEFAULT_CONFIG) == 49, "实际 " + str(len(DEFAULT_CONFIG)))
+    check("配置字段数与契约一致（52）", len(DEFAULT_CONFIG) == 52, "实际 " + str(len(DEFAULT_CONFIG)))
     check("默认字段集合与 schema required 一致", set(DEFAULT_CONFIG) == required,
           "多出 " + str(sorted(set(DEFAULT_CONFIG) - required)) + " 缺少 " + str(sorted(required - set(DEFAULT_CONFIG))))
     props = (schema or {}).get("properties") or {}
