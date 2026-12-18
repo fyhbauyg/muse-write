@@ -25,9 +25,20 @@ namespace MuseWriteLauncher
         static readonly Color MUTED = Color.FromArgb(0x6B, 0x72, 0x80);
         static readonly Color DANGER = Color.FromArgb(0xB9, 0x1C, 0x1C);
 
+        static string LocalAppDataDir
+        {
+            get
+            {
+                string lad = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+                if (string.IsNullOrEmpty(lad)) lad = Environment.GetEnvironmentVariable("LOCALAPPDATA");
+                if (string.IsNullOrEmpty(lad))
+                    lad = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "AppData", "Local");
+                return lad;
+            }
+        }
         static string LocalDir
         {
-            get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "MuseWrite"); }
+            get { return Path.Combine(LocalAppDataDir, "MuseWrite"); }
         }
         static string LogDir { get { return Path.Combine(LocalDir, "setup"); } }
 
@@ -570,7 +581,7 @@ namespace MuseWriteLauncher
                 rbCus.Location = new Point(18, 122); box.Controls.Add(rbCus);
                 var txtDir = new TextBox();
                 txtDir.Location = new Point(128, 121); txtDir.Width = 300;
-                txtDir.Text = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "MuseWrite");
+                txtDir.Text = Path.Combine(LocalAppDataDir, "Programs", "MuseWrite");
                 box.Controls.Add(txtDir);
                 var btnBrowse = new Button();
                 btnBrowse.Text = "浏览…"; btnBrowse.Size = new Size(70, 24); btnBrowse.Location = new Point(436, 120);
