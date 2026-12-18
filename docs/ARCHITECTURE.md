@@ -209,3 +209,65 @@ erDiagram
 ### 一句话回答“有没有架构”
 
 有，而且是**分层清楚、契约驱动的实用架构**：规格层统一、双端独立实现、生成链路有容错与回填闭环、发布链路完整。但它不是教科书式的企业架构，更像一个**工程化程度不错的个人产品原型**——主链路稳定、边界可讲清，局部仍有大文件与手工同步的架构债。
+
+## 9. 关于「看着像纯前端、没有后端」
+
+这是最容易被误解的一点，可以拆成三个问题回答。
+
+### 9.1 如果「后端」指自建服务器：确实没有，而且是故意的
+
+MuseWrite 是 **local-first（本地优先）/ serverless（无自建服务端）** 的桌面与移动原生客户端：
+
+- 没有自建账号系统、中心数据库、业务服务器、API 网关或遥测上报。
+- 输入、配置、日志、密钥都留在本机；请求只发往用户自己在设置里填写的 OpenAI 兼容模型服务。
+- 这带来隐私、零部署、零服务器成本和低延迟；代价是没有跨设备自动同步、没有服务端统一配额与密钥托管，且每个客户端都要实现一遍业务逻辑。
+- 所以如果「后端」指部署在机房的 REST 服务 + 数据库，这个项目确实**没有后端服务器**，这是产品定位，不是漏做。
+
+### 9.2 如果「后端」指业务逻辑与数据层：有，而且在客户端内部分层
+
+前端 / 后端不是简单按“代码在浏览器里还是服务器上”划分；桌面和移动 App 是原生客户端，本身就可以是 full-stack local application。项目里的“后端逻辑”包括：
+
+| 后端职责 | PC 实现 | Android 实现 |
+|---|---|---|
+| 配置 schema 校验、旧配置迁移 | `sanitize_config` / `validate_config` | `MwConfig.kt` / `ConfigValidator` |
+| 密钥池（多厂商、备注、当前生效） | `normalize_key_vault` / 设置对话框 | `KeyVault.kt` / `VendorPresets.kt` |
+| API 主机 + 路径归一化、地址校验 | `api_compose` / `api_split` / `validate_endpoint` | `ApiUrl.kt` / `EndpointProbe.kt` |
+| 提示词与文风拼装 | `Pack` / `build_body` | `PromptPack.kt` / `StylePicker.kt` / `Thinking.kt` |
+| HTTP 调用、鉴权头、思考参数协议 | `chat_completion` / `build_headers` | `HttpLlmClient.kt` |
+| 候选解析、清洗、去重、长度与重复校验 | 清洗函数与生成管线 | `Contract.kt` / `Generator.kt` / `sanitize.kt` 参考实现 |
+| 3 条不足时的重试、并发补足、本地兜底 | `generate_with_fallback` | `Generator.kt` 降级链 |
+| 日志脱敏、按版本隔离 | `Logger` | `MwLog.kt` / `LogViewer.kt` |
+| 系统集成与回填 | 剪贴板、Win32 `WM_GETTEXT`、`SendInput` | 无障碍 `ReaderService`、`FloatBallService`、Shizuku/Su |
+| 更新与发布 | 更新检查 | `UpdateChecker.kt` / `Updater.kt` / `ApkProvider.kt` |
+
+Android 端 30 多个 Kotlin 文件中，真正的 UI 只有 `ui/` 下几个文件；主体代码在 `core/`、`service/`、`priv/`。PC 的 `muse_write.py` 也不是页面模板，而是单文件 Python 应用，包含网络、解析、降级、配置迁移、系统集成等约 220 KB 的业务与基础设施代码。
+
+一句话：**没有远端后端，不等于没有后端逻辑；它是把应用服务、领域逻辑和数据适配都放在本机客户端里的 full-stack local app。**
+
+### 9.3 这个系统的“后端”到底是谁
+
+从数据流看，系统的远程计算后端是**用户配置的模型服务**：
+
+```text
+本机客户端（UI + 应用服务 + 领域管线 + 本地存储）
+        │  HTTPS/HTTP、Bearer API Key、OpenAI Chat Completions
+        ▼
+用户配置的模型推理服务（外部后端 / BYO backend）
+        ▲
+        └── GitHub Releases：只负责版本分发与更新检查，不参与业务数据
+```
+
+因此更准确的架构标签是：
+
+> **Contract-driven dual-client + BYO inference backend（契约驱动双端客户端 + 自带推理后端）**。
+
+### 9.4 如果课程或老师要求必须有自建后端，应该怎么改
+
+这不是当前产品的必需项，但如果要做成“前端 + 后端”展示，可以在不破坏 local-first 的前提下增加一个**可选的薄服务端**：
+
+- 模型 API 网关：统一代理 OpenAI 兼容请求、托管 Key、限流与用量统计；
+- 提示词 / 厂商预设 / 错误码下发：替代手工同步资源，提供版本化配置；
+- 可选的配置 / Key 加密同步服务；
+- 可选匿名遥测统计（默认关闭）。
+
+这属于新增产品形态（多一个服务端部署与运维成本），不是修 bug；当前架构既然已经明确没有自建服务端，就应该把“无后端服务器、客户端内分层、自带模型推理后端”讲清楚，而不是硬说有一个不存在的服务端。
