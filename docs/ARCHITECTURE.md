@@ -18,7 +18,7 @@ flowchart LR
     subgraph PC["Windows PC"]
         PH["热键 / 托盘图标 / 悬浮球"]
         PUI["Tkinter 设置页 + 三候选悬浮窗"]
-        PCFG["config.json<br/>63 字段"]
+        PCFG["config.json<br/>69 字段"]
         PBIZ["提示词组装 / 请求 / 清洗 / 降级"]
         PIN["剪贴板 / WM_GETTEXT / 模拟 Ctrl+V"]
         PH --> PBIZ
@@ -30,7 +30,7 @@ flowchart LR
     subgraph AND["Android"]
         AUI["悬浮球 / 灵动岛 / 通知栏"]
         ASET["设置页 + 关于"]
-        ACFG["SharedPreferences<br/>同 63 字段"]
+        ACFG["SharedPreferences<br/>同 69 字段"]
         ASVC["无障碍服务 / 剪贴板 / 文件"]
         ABIZ["Generator / HttpLlmClient / 清洗降级"]
         AUI --> ABIZ
@@ -55,7 +55,7 @@ flowchart LR
 
 | 目录 | 职责 | 关键内容 |
 |---|---|---|
-| `spec/` | 契约与唯一真源 | `config.schema.json`（63 字段）、`errors.json`、`prompt/`（续写模板与文风档）、`vendors.json`（57 个厂商预设）、`prompt/dimensions.v2.json` |
+| `spec/` | 契约与唯一真源 | `config.schema.json`（69 字段）、`errors.json`、`prompt/`（续写模板与文风档）、`vendors.json`（57 个厂商预设）、`prompt/dimensions.v2.json` |
 | `shared/` | 双端共享参考实现与同步脚本 | `sanitize.mjs` / `sanitize.kt` 同一清洗规则的两种参考实现；`scripts/sync_prompt.mjs` 把真源同步到两端 |
 | `pc/` | Windows 客户端 | `muse_write.py`（Tkinter UI、业务、打包入口）、`resources/`（schema/errors/vendors）、`build.ps1` |
 | `android/` | Android 客户端 | Kotlin 原生工程；`core/`、`service/`、`ui/`、`priv/`、`contract/` |
@@ -82,7 +82,7 @@ flowchart LR
 
 | 层 | 组件 | 职责 |
 |---|---|---|
-| 契约层 | `contract/Contract.kt`、`core/MwConfig.kt`、`core/ConfigValidator` | 强类型生成结果（`Ok / Fail`）、63 字段配置读写、校验与旧配置迁移 |
+| 契约层 | `contract/Contract.kt`、`core/MwConfig.kt`、`core/ConfigValidator` | 强类型生成结果（`Ok / Fail`）、69 字段配置读写、校验与旧配置迁移 |
 | 生成层 | `core/Generator.kt`、`core/HttpLlmClient.kt`、`core/PromptPack.kt`、`core/Thinking.kt`、`core/StylePicker.kt` | 组装提示词、思考参数映射、HTTP 请求、响应抽取、清洗去重、整包重试与并发补足 |
 | 连接/模型层 | `core/ApiUrl.kt`、`core/KeyVault.kt`、`core/VendorPresets.kt`、`core/EndpointProbe.kt` | Chatbox 风格主机+路径自动补全、多 Key 池（掩码/备注/当前使用）、57 项厂商预设、端点探测 |
 | 系统能力层 | `service/FloatBallService.kt`、`service/ReaderService.kt`、`service/BootReceiver.kt`、`service/XiaomiFocus.kt` | 悬浮球/灵动岛/通知栏；无障碍读上文与写回；开机/保活辅助 |
@@ -169,7 +169,7 @@ erDiagram
     }
 ```
 
-- 双端字段同名同义，共 63 个；PC 存 `%LOCALAPPDATA%\MuseWrite\config.json`，Android 存 SharedPreferences，导出/导入 JSON 可直接互拷。
+- 双端字段同名同义，共 69 个；PC 存 `%LOCALAPPDATA%\MuseWrite\config.json`，Android 存 SharedPreferences，导出/导入 JSON 可直接互拷。
 - `api_key_by_vendor` 是 JSON 字符串：`{vendorId: [{key, remark, active}, ...]}`；旧版单 key（`api_key` 或字符串映射）在加载时迁移为单元素数组。每个厂商只会有一条 `active`，请求时的 `api_key` 由此同步。
 - `vendors.json` 拆为 `api_host` / `api_path` 后，DeepSeek 这类只给 base 的厂商只填主机即可自动补路径。
 - 安全边界：无硬编码密钥；密钥默认空；日志对 `api_key` / `Authorization` / `Bearer` 打码；配置导出为明文，README 已提示不要分享导出文件。

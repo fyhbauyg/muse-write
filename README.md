@@ -118,7 +118,7 @@
 
 ## 配置
 
-双端共用同一套字段（共 **63** 个，见 `spec/config.schema.json`），配置可以互相导入导出。
+双端共用同一套字段（共 **69** 个，见 `spec/config.schema.json`），配置可以互相导入导出。
 
 | 端 | 存储位置 |
 |---|---|
@@ -148,6 +148,14 @@
 | `local_fallback` | `false` | 内置句兜底，默认关闭 |
 | `insert_mode` | PC `clipboard_paste` / Android `accessibility_set_text` | 回填方式 |
 | `log_level` / `log_keep_days` / `log_context` / `log_redact` | `info` / `7` / `false` / `true` | 日志级别、保留天数、是否记上文正文、密钥打码（恒 true） |
+
+### Android 多来源上下文（ABD）
+
+- `context_source`：`auto` 按下方优先级顺序 / `accessibility` 输入框 / `screen` 无障碍整屏文字 / `clipboard` / `file` / `vision` 图片识别 OCR。
+- `context_order`：默认 `input,screen,clipboard,file,vision`，逗号分隔，越靠前越优先；自动模式取第一个有可用文本的来源。
+- 屏幕文字（A/B）：遍历所有窗口的可见无障碍节点，排除自身悬浮窗、系统界面和输入法，过滤按钮/状态栏/重复文本，按屏幕坐标排序后取末尾 `context_chars`；页面无文字时会短暂等待再重试一次。
+- 图片识别（D）：`vision_enabled`（默认关闭）、`vision_api_host` / `vision_api_path` / `vision_api_key` / `vision_model` 为独立 OpenAI 兼容 Vision 通道。触发时先隐藏悬浮球/候选面板/灵动岛，用 Android 11+ `AccessibilityService.takeScreenshot()` 截图（无需 root），再以 JPEG base64 发给视觉模型做纯文字 OCR，结果作为上下文交主文本模型；`FLAG_SECURE` 页面会被系统拒绝并自动回退其他来源。
+- 隐私：截图仅在你显式选择 `vision` 或自动顺序轮到且已开启 `vision_enabled` 时发送到配置的 Vision API；不落盘、不上传其他服务器。
 
 ---
 
