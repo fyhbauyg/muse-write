@@ -51,7 +51,7 @@ namespace MuseWriteLauncher
         }
 
         // ---------------- 运行时解包 / 绿色版运行 ----------------
-        static void ExtractPayload(string dir)
+        static void ExtractPayload(string dir, Action<int, string> report = null)
         {
             Directory.CreateDirectory(dir);
             using (var s = Assembly.GetExecutingAssembly().GetManifestResourceStream(PAYLOAD))
@@ -59,6 +59,10 @@ namespace MuseWriteLauncher
                 if (s == null) throw new Exception("缺少运行时资源");
                 using (var zip = new ZipArchive(s, ZipArchiveMode.Read))
                 {
+                    int total = 0;
+                    foreach (var e in zip.Entries)
+                        if (!e.FullName.EndsWith("/") && !e.FullName.EndsWith("\\")) total++;
+                    int done = 0;
                     foreach (var e in zip.Entries)
                     {
                         string rel = e.FullName.Replace('/', Path.DirectorySeparatorChar);
@@ -68,6 +72,12 @@ namespace MuseWriteLauncher
                         using (var input = e.Open())
                         using (var output = File.Create(dest))
                             input.CopyTo(output);
+                        done++;
+                        if (report != null)
+                        {
+                            int pct = 10 + (total > 0 ? (int)(70L * done / total) : 70);
+                            report(pct, "解压 " + done + "/" + total + "  " + e.FullName);
+                        }
                     }
                 }
             }
@@ -149,11 +159,14 @@ namespace MuseWriteLauncher
         static string StartMenuLnk() { return Path.Combine(StartMenuDir(), "灵感续.lnk"); }
 
         /// <summary>真正落盘：解运行时到 dir，按需建快捷方式，写卸载登记。</summary>
-        static void DoInstall(string dir, bool desktop, bool startmenu)
+        static void DoInstall(string dir, bool desktop, bool start, Action<int, string> report = null)
         {
+            Action<int, string> r = report ?? delegate(int p, string m) { };
             dir = Path.GetFullPath(dir);
-            Log("do install dir=" + dir + " desktop=" + desktop + " startmenu=" + startmenu + " admin=" + IsAdmin());
-            ExtractPayload(dir);
+            Log("do install dir=" + dir + " desktop=" + desktop + " startmenu=" + start + " admin=" + IsAdmin());
+            r(2, "准备安装目录 " + dir);
+            ExtractPayload(dir, r);
+            r(82, "写入程序文件…");
             string exe = Path.Combine(dir, "MuseWrite.exe");
             string appExe = Path.Combine(dir, "MuseWriteApp.exe");
             if (File.Exists(exe))
@@ -162,6 +175,7 @@ namespace MuseWriteLauncher
                 catch (Exception ux) { throw new Exception("无法替换正在运行的旧版本，请先从托盘退出灵感续再重试：" + ux.Message); }
             }
             if (!File.Exists(appExe)) throw new Exception("解包后找不到 MuseWriteApp.exe");
+            r(88, "写入卸载启动器…");
             string self = Application.ExecutablePath;
             if (!string.Equals(Path.GetFullPath(self), Path.GetFullPath(exe), StringComparison.OrdinalIgnoreCase))
             {
@@ -172,11 +186,14 @@ namespace MuseWriteLauncher
                     using (var fs = File.Create(exe)) st.CopyTo(fs);
                 }
             }
+            r(92, desktop ? "创建桌面快捷方式…" : "跳过桌面快捷方式");
             if (desktop) CreateShortcut(DesktopLnk(), exe, dir);
             else { try { if (File.Exists(DesktopLnk())) File.Delete(DesktopLnk()); } catch { } }
-            if (startmenu) CreateShortcut(StartMenuLnk(), exe, dir);
+            r(96, start ? "创建开始菜单快捷方式…" : "跳过开始菜单快捷方式");
+            if (start) CreateShortcut(StartMenuLnk(), exe, dir);
             else { try { if (File.Exists(StartMenuLnk())) File.Delete(StartMenuLnk()); } catch { } }
 
+            r(98, "写入卸载登记…");
             try
             {
                 using (var rk = Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\Windows\CurrentVersion\Uninstall\MuseWrite"))
@@ -196,9 +213,10 @@ namespace MuseWriteLauncher
             {
                 File.WriteAllText(Path.Combine(dir, "install.json"),
                     "{\"dir\":\"" + dir.Replace("\\", "\\\\") + "\",\"desktop\":" + (desktop ? "true" : "false") +
-                    ",\"startmenu\":" + (startmenu ? "true" : "false") + ",\"version\":\"" + VER + "\"}");
+                    ",\"startmenu\":" + (start ? "true" : "false") + ",\"version\":\"" + VER + "\"}");
             }
             catch { }
+            r(100, "安装完成");
             Log("do install done");
         }
 
@@ -329,11 +347,196 @@ namespace MuseWriteLauncher
             }
         }
 
-        /// <summary>安装选项窗口：安装位置（三选一）+ 两个快捷方式开关 + 开始安装。</summary>
-        static void ShowInstallOptions()
+        /// <summary>安装进度窗口：真实进度条 + 每一步详情；完成后关闭，另行显示独立的完成界面。</summary>
+        static bool RunInstallWithProgress(IWin32Window owner, string dir, bool desktop, bool start, out string error)
+        {
+            string lastError = null;
+            bool ok = false;
+            using (var form = NewWindow("正在安装 灵感续 v" + VER, new Size(600, 430)))
+            {
+                form.ControlBox = false;
+                var head = new Label();
+                head.Text = "正在安装 灵感续 v" + VER;
+                head.Font = new Font("Microsoft YaHei UI", 12F, FontStyle.Bold);
+                head.ForeColor = ACCENT; head.AutoSize = true; head.Location = new Point(22, 16);
+                form.Controls.Add(head);
+
+                var sub = new Label();
+                sub.Text = "安装位置：" + dir;
+                sub.ForeColor = MUTED; sub.AutoSize = false; sub.Location = new Point(24, 48); sub.Size = new Size(548, 20);
+                form.Controls.Add(sub);
+
+                var status = new Label();
+                status.Text = "准备安装…";
+                status.ForeColor = MUTED; status.AutoSize = false; status.Location = new Point(24, 76); status.Size = new Size(500, 22);
+                form.Controls.Add(status);
+
+                var pct = new Label();
+                pct.Text = "0%"; pct.TextAlign = ContentAlignment.MiddleRight; pct.ForeColor = MUTED;
+                pct.Location = new Point(520, 76); pct.Size = new Size(56, 22); form.Controls.Add(pct);
+
+                var bar = new ProgressBar();
+                bar.Location = new Point(24, 104); bar.Size = new Size(552, 20);
+                bar.Minimum = 0; bar.Maximum = 100; bar.Value = 0; bar.Style = ProgressBarStyle.Continuous;
+                form.Controls.Add(bar);
+
+                var log = new TextBox();
+                log.Multiline = true; log.ReadOnly = true; log.ScrollBars = ScrollBars.Vertical;
+                log.Font = new Font("Consolas", 9F);
+                log.BackColor = Color.White; log.BorderStyle = BorderStyle.FixedSingle;
+                log.Location = new Point(24, 136); log.Size = new Size(552, 214);
+                form.Controls.Add(log);
+
+                var btnClose = new Button();
+                btnClose.Text = "关闭"; btnClose.Size = new Size(84, 32);
+                btnClose.Location = new Point(492, 372); btnClose.Visible = false;
+                btnClose.Click += delegate { form.DialogResult = DialogResult.Cancel; form.Close(); };
+                form.Controls.Add(btnClose);
+
+                form.Shown += delegate
+                {
+                    ThreadPool.QueueUserWorkItem(delegate
+                    {
+                        Action<int, string> report = delegate(int percent, string msg)
+                        {
+                            try
+                            {
+                                form.BeginInvoke((MethodInvoker)delegate
+                                {
+                                    int p = Math.Max(0, Math.Min(100, percent));
+                                    bar.Style = ProgressBarStyle.Continuous;
+                                    bar.Value = p; pct.Text = p + "%";
+                                    status.Text = msg;
+                                    log.AppendText(DateTime.Now.ToString("HH:mm:ss") + "  " + msg + "\r\n");
+                                    log.SelectionStart = log.TextLength; log.ScrollToCaret();
+                                });
+                            }
+                            catch { }
+                        };
+                        try
+                        {
+                            bool needElev = false;
+                            try
+                            {
+                                Directory.CreateDirectory(dir);
+                                string probe = Path.Combine(dir, ".mw-write-test");
+                                File.WriteAllText(probe, "x"); File.Delete(probe);
+                            }
+                            catch (Exception pex) { needElev = true; Log("probe need elev at " + dir + ": " + pex.Message); }
+                            if (needElev && !IsAdmin())
+                            {
+                                report(0, "需要管理员权限，请在 UAC 弹窗点「是」…");
+                                try
+                                {
+                                    form.BeginInvoke((MethodInvoker)delegate
+                                    {
+                                        bar.Style = ProgressBarStyle.Marquee; pct.Text = ""; status.Text = "等待管理员授权并写入…";
+                                    });
+                                }
+                                catch { }
+                                var psi = new ProcessStartInfo(Application.ExecutablePath,
+                                    "--do-install \"" + dir + "\" " + (desktop ? "1" : "0") + " " + (start ? "1" : "0"));
+                                psi.UseShellExecute = true; psi.Verb = "runas";
+                                int rc;
+                                try
+                                {
+                                    using (var p = Process.Start(psi)) { p.WaitForExit(); rc = p.ExitCode; }
+                                }
+                                catch (System.ComponentModel.Win32Exception wex)
+                                {
+                                    string msg = wex.NativeErrorCode == 1223 ? "已取消：你拒绝了管理员授权，安装未进行。" : "无法请求管理员权限：" + wex.Message;
+                                    lastError = msg; Log("elevate failed " + wex.NativeErrorCode + " " + wex.Message);
+                                    report(0, msg);
+                                    try
+                                    {
+                                        form.BeginInvoke((MethodInvoker)delegate
+                                        {
+                                            bar.Style = ProgressBarStyle.Continuous; bar.Value = 0; pct.Text = "0%";
+                                            status.ForeColor = DANGER; status.Text = msg;
+                                            btnClose.Visible = true; btnClose.Enabled = true;
+                                        });
+                                    }
+                                    catch { }
+                                    return;
+                                }
+                                if (rc != 0) throw new Exception("提权安装失败，返回码 " + rc);
+                                report(100, "管理员权限安装完成");
+                            }
+                            else
+                            {
+                                DoInstall(dir, desktop, start, report);
+                            }
+                            ok = true;
+                            form.BeginInvoke((MethodInvoker)delegate { form.DialogResult = DialogResult.OK; form.Close(); });
+                        }
+                        catch (Exception ex)
+                        {
+                            lastError = ex.Message; Log("install progress error " + ex);
+                            report(0, "安装失败：" + ex.Message);
+                            try
+                            {
+                                form.BeginInvoke((MethodInvoker)delegate
+                                {
+                                    bar.Style = ProgressBarStyle.Continuous; bar.Value = 0; pct.Text = "0%";
+                                    status.ForeColor = DANGER; status.Text = "安装失败：" + ex.Message;
+                                    btnClose.Visible = true; btnClose.Enabled = true;
+                                });
+                            }
+                            catch { }
+                        }
+                    });
+                };
+                bool success = form.ShowDialog(owner) == DialogResult.OK && ok;
+                error = lastError;
+                return success;
+            }
+        }
+
+        /// <summary>独立的安装完成界面：只给「打开程序」和「完成」，不再和选项页共用按钮。</summary>
+        static void ShowInstallComplete(string dir, bool desktop, bool start)
+        {
+            using (var form = NewWindow("安装完成 - 灵感续 v" + VER, new Size(560, 370)))
+            {
+                var head = new Label();
+                head.Text = "安装完成";
+                head.Font = new Font("Microsoft YaHei UI", 18F, FontStyle.Bold);
+                head.ForeColor = ACCENT; head.AutoSize = true; head.Location = new Point(24, 22);
+                form.Controls.Add(head);
+
+                var msg = new Label();
+                msg.Text = "灵感续 v" + VER + " 已成功安装到：\r\n" + dir +
+                    "\r\n\r\n桌面快捷方式：" + (desktop ? "已创建" : "未创建") +
+                    "\r\n开始菜单快捷方式：" + (start ? "已创建" : "未创建") +
+                    "\r\n\r\n安装日志：" + Path.Combine(LogDir, "setup.log");
+                msg.ForeColor = MUTED; msg.AutoSize = false; msg.Location = new Point(28, 78);
+                msg.Size = new Size(500, 150); form.Controls.Add(msg);
+
+                var btnOpen = FlatButton("打开程序", 408, 300, 122, 36, true);
+                btnOpen.Click += delegate
+                {
+                    try { Process.Start(Path.Combine(dir, "MuseWrite.exe")); form.Close(); }
+                    catch (Exception ex) { MessageBox.Show(form, "启动失败：" + ex.Message, "灵感续", MessageBoxButtons.OK, MessageBoxIcon.Error); }
+                };
+                form.Controls.Add(btnOpen);
+
+                var btnDone = new Button();
+                btnDone.Text = "完成"; btnDone.Size = new Size(92, 36); btnDone.Location = new Point(304, 300);
+                btnDone.Click += delegate { form.Close(); };
+                btnDone.Font = new Font("Microsoft YaHei UI", 9F, FontStyle.Bold);
+                form.Controls.Add(btnDone);
+                form.AcceptButton = btnDone;
+                form.CancelButton = btnDone;
+                Application.Run(form);
+            }
+        }
+
+        /// <summary>安装选项窗口：安装位置（三选一）+ 两个快捷方式开关 + 开始安装；成功关闭后显示独立完成窗口。</summary>
+        static string ShowInstallOptions()
         {
             string userDir = Path.Combine(LocalDir, "Programs", "MuseWrite");
             string sysDir = @"C:\Program Files\MuseWrite";
+            string doneDir = null;
+            bool doneDesktop = true, doneStart = true;
             using (var form = NewWindow("灵感续 安装 v" + VER, new Size(580, 470)))
             {
                 var head = new Label();
@@ -366,7 +569,8 @@ namespace MuseWriteLauncher
                 rbCus.Text = "自定义目录"; rbCus.AutoSize = true;
                 rbCus.Location = new Point(18, 122); box.Controls.Add(rbCus);
                 var txtDir = new TextBox();
-                txtDir.Location = new Point(128, 121); txtDir.Width = 300; txtDir.Text = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "MuseWrite");
+                txtDir.Location = new Point(128, 121); txtDir.Width = 300;
+                txtDir.Text = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "MuseWrite");
                 box.Controls.Add(txtDir);
                 var btnBrowse = new Button();
                 btnBrowse.Text = "浏览…"; btnBrowse.Size = new Size(70, 24); btnBrowse.Location = new Point(436, 120);
@@ -399,20 +603,17 @@ namespace MuseWriteLauncher
                 lNote.Location = new Point(18, 56); box2.Controls.Add(lNote);
 
                 var status = new Label();
-                status.Text = "准备就绪";
-                status.ForeColor = MUTED; status.AutoSize = false; status.Size = new Size(536, 36);
+                status.Text = "准备就绪"; status.ForeColor = MUTED;
+                status.AutoSize = false; status.Size = new Size(536, 36);
                 status.Location = new Point(24, 330); form.Controls.Add(status);
 
                 var btnOk = FlatButton("开始安装", 446, 418, 112, 34, true);
                 form.Controls.Add(btnOk);
-                var btnBack = new Button(); btnBack.Text = "返回"; btnBack.Size = new Size(84, 34); btnBack.Location = new Point(352, 418);
-                btnBack.Click += delegate { form.Close(); form.Tag = "back"; };
+                var btnBack = new Button();
+                btnBack.Text = "返回"; btnBack.Size = new Size(84, 34); btnBack.Location = new Point(22, 418);
+                btnBack.Click += delegate { form.Close(); };
                 form.Controls.Add(btnBack);
-                var btnExit = new Button(); btnExit.Text = "退出"; btnExit.Size = new Size(84, 34); btnExit.Location = new Point(22, 418);
-                btnExit.Click += delegate { form.Close(); };
-                form.Controls.Add(btnExit);
 
-                string doneDir = null;
                 btnOk.Click += delegate
                 {
                     string dir = rbUser.Checked ? userDir : (rbSys.Checked ? sysDir : txtDir.Text.Trim());
@@ -420,73 +621,28 @@ namespace MuseWriteLauncher
                     try { dir = Path.GetFullPath(dir); } catch { status.ForeColor = DANGER; status.Text = "目录路径不合法"; return; }
                     bool desktop = ckDesk.Checked, start = ckStart.Checked;
                     btnOk.Enabled = false; btnBack.Enabled = false;
-                    status.ForeColor = MUTED;
-                    status.Text = "正在安装到 " + dir + " …";
-                    ThreadPool.QueueUserWorkItem(delegate
+                    string error = null;
+                    bool ok = RunInstallWithProgress(form, dir, desktop, start, out error);
+                    if (ok)
                     {
-                        try
-                        {
-                            bool needElev = false;
-                            try
-                            {
-                                Directory.CreateDirectory(dir);
-                                string probe = Path.Combine(dir, ".mw-write-test");
-                                File.WriteAllText(probe, "x"); File.Delete(probe);
-                            }
-                            catch { needElev = true; }
-                            if (needElev && !IsAdmin())
-                            {
-                                form.Invoke((MethodInvoker)delegate { status.Text = "需要管理员权限，请在系统弹窗点「是」…"; });
-                                var psi = new ProcessStartInfo(Application.ExecutablePath,
-                                    "--do-install \"" + dir + "\" " + (desktop ? "1" : "0") + " " + (start ? "1" : "0"));
-                                psi.UseShellExecute = true; psi.Verb = "runas";
-                                int rc;
-                                try
-                                {
-                                    using (var p = Process.Start(psi)) { p.WaitForExit(); rc = p.ExitCode; }
-                                }
-                                catch (System.ComponentModel.Win32Exception wex)
-                                {
-                                    Log("elevate failed " + wex.NativeErrorCode + " " + wex.Message);
-                                    form.Invoke((MethodInvoker)delegate
-                                    {
-                                        status.ForeColor = Color.FromArgb(0xB4, 0x53, 0x09);
-                                        status.Text = wex.NativeErrorCode == 1223 ? "已取消：你拒绝了管理员授权，什么都没改。" : "无法请求管理员权限：" + wex.Message;
-                                        btnOk.Enabled = true; btnBack.Enabled = true;
-                                    });
-                                    return;
-                                }
-                                if (rc != 0) throw new Exception("提权安装失败，返回码 " + rc);
-                            }
-                            else
-                            {
-                                DoInstall(dir, desktop, start);
-                            }
-                            doneDir = dir;
-                            form.Invoke((MethodInvoker)delegate
-                            {
-                                status.ForeColor = ACCENT;
-                                status.Text = "安装完成：" + dir + (desktop ? "　桌面快捷方式 ✓" : "") + (start ? "　开始菜单 ✓" : "");
-                                btnOk.Text = "打开程序";
-                                btnOk.Enabled = true;
-                                btnOk.Click += delegate { try { Process.Start(Path.Combine(doneDir, "MuseWrite.exe")); } catch (Exception ex) { MessageBox.Show("启动失败：" + ex.Message); } };
-                                btnBack.Text = "关闭"; btnBack.Enabled = true;
-                            });
-                        }
-                        catch (Exception ex)
-                        {
-                            Log("install options error " + ex);
-                            form.Invoke((MethodInvoker)delegate
-                            {
-                                status.ForeColor = DANGER;
-                                status.Text = "安装失败：" + ex.Message;
-                                btnOk.Enabled = true; btnBack.Enabled = true;
-                            });
-                        }
-                    });
+                        doneDir = dir; doneDesktop = desktop; doneStart = start;
+                        form.Close();
+                    }
+                    else
+                    {
+                        status.ForeColor = DANGER;
+                        status.Text = "安装失败：" + (error ?? "未知错误") + "（详情见安装日志）";
+                        btnOk.Enabled = true; btnBack.Enabled = true;
+                    }
                 };
                 Application.Run(form);
             }
+            if (!string.IsNullOrEmpty(doneDir))
+            {
+                ShowInstallComplete(doneDir, doneDesktop, doneStart);
+                return "done";
+            }
+            return "back";
         }
 #endif
 
@@ -517,10 +673,17 @@ namespace MuseWriteLauncher
             }
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
-            string mode = AskMode();
-            if (mode == "install") { ShowInstallOptions(); return 0; }
-            if (mode == "portable") return RunPortable(argv);
-            return 0;
+            while (true)
+            {
+                string mode = AskMode();
+                if (mode == "install")
+                {
+                    if (ShowInstallOptions() == "back") continue;
+                    return 0;
+                }
+                if (mode == "portable") return RunPortable(argv);
+                return 0;
+            }
 #else
             return RunPortable(argv);
 #endif
