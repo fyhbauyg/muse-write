@@ -7,6 +7,7 @@
 - 最新正式版：[v1.0.81](https://github.com/fyhbauyg/muse-write/releases/tag/v1.0.81)
 - Windows：`MuseWrite-vX.Y.Z-pc.exe`（单文件，可选「直接使用」或「安装」）、`MuseWrite-vX.Y.Z.msi`
 - Android：`MuseWrite-vX.Y.Z.apk`（包名 `com.wiwi.musewrite`）
+- 架构说明：[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)（分层、主链路、跨端契约、容错与架构债）
 
 ---
 

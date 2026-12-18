@@ -1,0 +1,211 @@
+# 架构说明（Architecture）
+
+> 对应版本：v1.0.81。本文说明「灵感续 MuseWrite」的分层、模块边界、主链路、跨端契约和当前架构债。
+
+## 1. 一句话概括
+
+MuseWrite 不是“把模型接上就能跑”的单脚本，而是一个 **契约驱动的双端本地客户端**：
+
+- **规格层（spec）是唯一真源**：提示词、配置 schema、错误码、厂商预设都放在 `spec/`，两端消费同一份定义。
+- **PC 与 Android 是两个独立实现**，不共享运行时代码，但共享同一套配置字段、提示词包、候选清洗规则和错误语义。
+- **无自建服务端**：两端的请求直接发往用户配置的 OpenAI 兼容接口；没有云端账号、遥测或中转服务器。
+- **效果优先的容错管线**：一次请求让模型给 3 条候选，再经清洗、整包重试、并发补足、可选的本地兜底，最终固定交付 3 条。
+
+## 2. 系统上下文
+
+```mermaid
+flowchart LR
+    subgraph PC["Windows PC"]
+        PH["热键 / 托盘图标 / 悬浮球"]
+        PUI["Tkinter 设置页 + 三候选悬浮窗"]
+        PCFG["config.json<br/>63 字段"]
+        PBIZ["提示词组装 / 请求 / 清洗 / 降级"]
+        PIN["剪贴板 / WM_GETTEXT / 模拟 Ctrl+V"]
+        PH --> PBIZ
+        PUI --> PBIZ
+        PBIZ --> PCFG
+        PBIZ --> PIN
+    end
+
+    subgraph AND["Android"]
+        AUI["悬浮球 / 灵动岛 / 通知栏"]
+        ASET["设置页 + 关于"]
+        ACFG["SharedPreferences<br/>同 63 字段"]
+        ASVC["无障碍服务 / 剪贴板 / 文件"]
+        ABIZ["Generator / HttpLlmClient / 清洗降级"]
+        AUI --> ABIZ
+        ASET --> ABIZ
+        ABIZ --> ACFG
+        ABIZ --> ASVC
+    end
+
+    SPEC["spec/ 唯一真源<br/>prompt / schema / errors / vendors"]
+    LLM["用户配置的<br/>OpenAI 兼容模型服务"]
+    GH["GitHub Releases<br/>exe / msi / apk"]
+
+    SPEC -.构建同步.-> PC
+    SPEC -.构建同步.-> AND
+    PBIZ --> LLM
+    ABIZ --> LLM
+    GH -.分发.-> PC
+    GH -.分发.-> AND
+```
+
+## 3. 仓库分层
+
+| 目录 | 职责 | 关键内容 |
+|---|---|---|
+| `spec/` | 契约与唯一真源 | `config.schema.json`（63 字段）、`errors.json`、`prompt/`（续写模板与文风档）、`vendors.json`（57 个厂商预设）、`prompt/dimensions.v2.json` |
+| `shared/` | 双端共享参考实现与同步脚本 | `sanitize.mjs` / `sanitize.kt` 同一清洗规则的两种参考实现；`scripts/sync_prompt.mjs` 把真源同步到两端 |
+| `pc/` | Windows 客户端 | `muse_write.py`（Tkinter UI、业务、打包入口）、`resources/`（schema/errors/vendors）、`build.ps1` |
+| `android/` | Android 客户端 | Kotlin 原生工程；`core/`、`service/`、`ui/`、`priv/`、`contract/` |
+| `installer/` | Windows 打包壳 | `unified.cs`：单 exe「免安装 / 安装」二选一启动器；`Product.wxs`：WiX4 MSI 定义 |
+| `tools/` | 质量门禁 | `verify_contract.mjs`、`preflight.mjs`、`secret_scan.mjs`、`render_profiles.mjs`、`style_fingerprint.py` |
+| `docs/` | 文档与截图 | `ARCHITECTURE.md`、`screenshots/` |
+| `qa/` | 审计记录 | 联调报告、评审记录 |
+
+## 4. 分层视图
+
+### 4.1 PC（Python + Tkinter）
+
+| 层 | 组件 / 位置 | 职责 |
+|---|---|---|
+| 表现层 | `Overlay`、`SettingsDialog`、`TrayIcon`、`FloatBall`、`HotkeyManager` | 三候选面板、设置页、托盘菜单、悬浮球与热键注册 |
+| 应用层 | `MuseWriteApp` | 生命周期、触发分发、生成/回填协调、配置应用 |
+| 领域/生成层 | `Pack`、`build_body`、`chat_completion`、`generate_with_fallback`、清洗与风格函数 | 提示词组装、请求构建、响应解析、3 条收敛与降级 |
+| 基础设施层 | `Logger`、配置校验/迁移、密钥池、资源加载 | 日志脱敏、schema 校验、`vendor_preset` / 多 Key 存储、资源路径解析 |
+| 系统集成 | 剪贴板、Win32 `WM_GETTEXT`、`SendInput`、托盘/热键 | 上下文读取与回填 |
+
+`pc/muse_write.py` 是单文件应用（约 220 KB），同类方法按块组织，但不是拆分好的多个包；这是有意的交付简化（PyInstaller 单目录打包、低依赖），也是当前主要架构债。
+
+### 4.2 Android（Kotlin 原生视图）
+
+| 层 | 组件 | 职责 |
+|---|---|---|
+| 契约层 | `contract/Contract.kt`、`core/MwConfig.kt`、`core/ConfigValidator` | 强类型生成结果（`Ok / Fail`）、63 字段配置读写、校验与旧配置迁移 |
+| 生成层 | `core/Generator.kt`、`core/HttpLlmClient.kt`、`core/PromptPack.kt`、`core/Thinking.kt`、`core/StylePicker.kt` | 组装提示词、思考参数映射、HTTP 请求、响应抽取、清洗去重、整包重试与并发补足 |
+| 连接/模型层 | `core/ApiUrl.kt`、`core/KeyVault.kt`、`core/VendorPresets.kt`、`core/EndpointProbe.kt` | Chatbox 风格主机+路径自动补全、多 Key 池（掩码/备注/当前使用）、57 项厂商预设、端点探测 |
+| 系统能力层 | `service/FloatBallService.kt`、`service/ReaderService.kt`、`service/BootReceiver.kt`、`service/XiaomiFocus.kt` | 悬浮球/灵动岛/通知栏；无障碍读上文与写回；开机/保活辅助 |
+| 特权层 | `priv/BridgeManager.kt`、`ShizukuBridge.kt`、`SuBridge.kt`、`UserService.kt` | Shizuku/Sui 与 su 的统一桥接，自动申请/探测；失败降级到仅无障碍 |
+| 表现层 | `ui/MainActivity.kt`、`ui/SettingsActivity.kt`、`ui/ClipboardActivity.kt`、`ui/UiKit.kt` | 首页、设置（厂商/多 Key/数值输入框）、关于（日志与更新）、统一控件样式 |
+| 辅助能力 | `core/MwLog.kt`、`LogViewer.kt`、`UpdateChecker.kt`、`Updater.kt`、`Watchdog.kt`、`A11yHealJob.kt`、`PermsHelper.kt`、`TextExtract.kt`、`ContextWindow.kt` | 按版本隔离日志、SAF 导出、GitHub Release 更新、权限与文本处理 |
+
+依赖：`kotlinx-coroutines-android`（异步）、`OkHttp`（HTTP）、`Shizuku API / Provider`。UI 为原生 `View`，没有 Compose / 第三方 UI 框架。
+
+## 5. 主链路：一次续写
+
+```mermaid
+sequenceDiagram
+    participant U as 用户
+    participant T as 触发器(热键/悬浮球)
+    participant C as 上下文读取
+    participant G as 生成管线
+    participant M as OpenAI 兼容服务
+    participant R as 回填
+
+    U->>T: 触发生成
+    T->>C: 读光标前上文
+    C-->>G: 上文 + 取材来源
+    G->>G: 配置校验 / 提示词组装(文风三轴+作者偏好)
+    G->>M: POST /chat/completions (n=1, 思考参数)
+    M-->>G: 文本(可能含推理内容/围栏/编号)
+    G->>G: 抽候选 + 清洗 + 去重 + 长度/重复校验
+    alt 不足 3 条
+        G->>M: 整包重试(更高温度/更强差异要求)
+        G->>M: 并发单条补足(带上已有候选避免重复)
+        G->>G: 仍不足时可选本地兜底句
+    end
+    G-->>T: 恰好 3 条候选 + 文风/取材元数据
+    T->>U: 展示三候选面板
+    U->>R: 点选/热键选一条
+    R->>R: 无障碍写回 / 粘贴；失败回退剪贴板
+```
+
+关键约束：
+
+- **候选恒为 3 条**，由 `candidate_count` 只读契约固定；真实条数不足时走降级链补足，并可在面板上标「降级补足」。
+- **思考强度默认关闭**：Qwen → `enable_thinking` + `thinking_budget`；OpenAI → `reasoning_effort`；DeepSeek → `thinking:{type}`；OpenRouter → `reasoning`；`auto` 按模型/端点识别，未知则不发送。
+- **API 地址是派生数据**：`api_host + api_path` 归一化后同步到 `endpoint`；空路径自动补 `/chat/completions`，粘贴完整地址会拆成主机与路径。旧配置自动迁移。
+
+## 6. 数据与配置模型
+
+```mermaid
+erDiagram
+    CONFIG ||--|| VENDOR_PRESET : selects
+    VENDOR_PRESET ||--o{ API_KEY_ENTRY : owns
+    CONFIG ||--|| PROMPT_PACK : uses
+    CONFIG ||--|| THINKING_POLICY : uses
+
+    CONFIG {
+        string vendor_preset
+        string api_host
+        string api_path
+        string endpoint
+        string model
+        string api_key
+        string api_key_by_vendor
+        string thinking_effort
+        string thinking_api
+        number temperature
+        number top_p
+        number max_tokens
+        number context_chars
+        string style_preset
+        string person_view
+        string psych
+    }
+    API_KEY_ENTRY {
+        string key
+        string remark
+        bool active
+    }
+    VENDOR_PRESET {
+        string id
+        string name
+        string api_host
+        string api_path
+        string thinking_api
+        string auth
+    }
+```
+
+- 双端字段同名同义，共 63 个；PC 存 `%LOCALAPPDATA%\MuseWrite\config.json`，Android 存 SharedPreferences，导出/导入 JSON 可直接互拷。
+- `api_key_by_vendor` 是 JSON 字符串：`{vendorId: [{key, remark, active}, ...]}`；旧版单 key（`api_key` 或字符串映射）在加载时迁移为单元素数组。每个厂商只会有一条 `active`，请求时的 `api_key` 由此同步。
+- `vendors.json` 拆为 `api_host` / `api_path` 后，DeepSeek 这类只给 base 的厂商只填主机即可自动补路径。
+- 安全边界：无硬编码密钥；密钥默认空；日志对 `api_key` / `Authorization` / `Bearer` 打码；配置导出为明文，README 已提示不要分享导出文件。
+
+## 7. 容错、可观测性与升级
+
+- **生成容错**：硬错误（连接/鉴权/超时）按 `retry_max` 重试；格式或数量不足才进入整包重试 → 并发补足 → 本地兜底（默认关）四级链。
+- **平台容错**：Android 特权通道 Shizuku/Sui → su → 仅无障碍；回填写回失败回退剪贴板，再失败提示已复制；有 Watchdog / A11yHealJob 与开机接收器。
+- **错误语义统一**：`spec/errors.json` 生成两端可用错误码（`MW-E10x` 网络、`MW-E14x` 回填、`MW-E17x` 热键等），UI 显示中文解释。
+- **日志**：Android 按版本隔离（版本变化归档旧日志），日志查看/导出在「关于」，导出走 SAF 自选位置；PC 有独立日志页。
+- **更新**：`UpdateChecker` / `Updater` 读取 GitHub Release；发现新版本提示，支持立即下载安装或打开下载页。
+- **构建/发布**：
+  - PC：PyInstaller `--onedir` → 内嵌 payload.zip + C# 启动器 `unified.cs` → 单文件统一 exe；WiX4 生成 MSI。
+  - Android：Gradle `assembleRelease`，发布签名（keystore 不进仓库）。
+  - 两者通过 GitHub Release 分发，Asset 附 SHA-256；`tools/verify_contract.mjs` 校验 schema/errors/vendors 在两端一致。
+
+## 8. 架构评价（给老师看的实话）
+
+### 做得好的地方
+
+1. **契约先行**：配置 schema、错误码、提示词、厂商数据集中管理，避免双端各写一套导致字段和文案漂移。
+2. **清晰的主链路与降级策略**：从读取上文到候选收敛、补足、回填有明确状态和失败回退，不只是“调一次 API”。
+3. **平台差异封装在边界层**：PC 的系统集成集中在剪贴板/热键，Android 的无障碍/Shizuku 都收在 `service/` 与 `priv/`，生成层不依赖平台 UI。
+4. **发布工程完整**：统一 exe、MSI、APK、更新检查、签名、Release、自检、契约校验，不是只能在 IDE 里跑的 Demo。
+5. **真实可用性考量**：思考开关兼容多厂商协议、多 Key 与备注、地址自动补全、旧配置迁移、日志脱敏、按版本隔离日志。
+
+### 需要坦诚承认的债
+
+1. **PC 是单文件大脚本**：`muse_write.py` 同时承载 UI、业务、打包入口，缺少清晰的包边界和依赖注入；220 KB 级别继续增长会难维护。建议拆分 `ui/`、`core/`、`platform/`。
+2. **Android 有两个“大块头”**：`FloatBallService.kt`（约 47 KB）和 `SettingsActivity.kt`（约 57 KB）职责偏多，后续可拆出 ViewModel/控制器。
+3. **契约的“唯一真源”仍靠构建脚本同步**：不是自动代码生成；历史上出现过 `android/assets/errors.json` 与 spec 副本不一致的情况，应把同步纳入强制 CI。
+4. **测试形态偏自检**：PC 有 120 项 selftest 与隐藏 Tk GUI 冒烟，但 Android 自动测试较少，很多验收依赖真机实测。
+5. **多 Key 尚未自动轮换**：目前是存储 + 备注 + 手动选当前，401/403/429 自动切换尚未实现；日志全池脱敏也只覆盖当前 `api_key`。
+6. **厂商预设不等于原生协议全支持**：大部分厂商走 OpenAI 兼容层；Azure/Bedrock/Vertex/Copilot/OAuth 类仅收录条目与说明，需要网关或令牌。
+7. **配置明文**：本地存储与导出 JSON 都是明文，没有系统钥匙串/KeyStore 加密；对个人工具可接受，但应在文档中持续提示。
+
+### 一句话回答“有没有架构”
+
+有，而且是**分层清楚、契约驱动的实用架构**：规格层统一、双端独立实现、生成链路有容错与回填闭环、发布链路完整。但它不是教科书式的企业架构，更像一个**工程化程度不错的个人产品原型**——主链路稳定、边界可讲清，局部仍有大文件与手工同步的架构债。
