@@ -1,6 +1,10 @@
 package com.congge.musewrite.service
 
 import android.accessibilityservice.AccessibilityService
+import android.graphics.Bitmap
+import android.graphics.Rect
+import android.os.Build
+import android.view.Display
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -269,6 +273,106 @@ class ReaderService : AccessibilityService() {
         if (ctx.trim().isEmpty()) return ReadResult(false, "", "MW-E160")   // 与 PC 一致：只要有字就生成，不再卡 4 字/10 字门槛
         logger().d("a11y", "read ctx_chars=" + ctx.length + " sel=" + target.selStart + "/" + target.text.length)
         return ReadResult(true, ctx, "")
+    }
+
+    /** A+B 通用整屏文字：遍历所有窗口可见节点，按 bounds 排序、去重、过滤 UI 噪声，取末尾作为上文。 */
+    fun readScreenContext(contextChars: Int): ReadResult {
+        var blocks = collectScreenBlocks()
+        if (blocks.isEmpty()) {
+            // 页面可能刚切换/正在渲染，等一小段再取一次（对应 B 的稳定等待）
+            runCatching { Thread.sleep(120L) }
+            blocks = collectScreenBlocks()
+        }
+        if (blocks.isEmpty()) return ReadResult(false, "", "MW-E141")
+        val joined = blocks.joinToString("\n").trim()
+        if (joined.isEmpty()) return ReadResult(false, "", "MW-E160")
+        val ctx = ContextWindow.extract(joined, joined.length, contextChars)
+        if (ctx.trim().isEmpty()) return ReadResult(false, "", "MW-E160")
+        logger().i("a11y", "screen text blocks=" + blocks.size + " total=" + joined.length + " ctx=" + ctx.length)
+        return ReadResult(true, ctx, "")
+    }
+
+    private data class ScreenBlock(val top: Int, val left: Int, val bottom: Int, val text: String)
+
+    private fun isNoiseText(text: String, node: AccessibilityNodeInfo): Boolean {
+        val t = text.trim()
+        if (t.isEmpty()) return true
+        if (t.length == 1 && t[0] in "0123456789%") return true
+        if (Regex("^\\d{1,2}:\\d{2}(:\\d{2})?$").matches(t)) return true
+        if (Regex("^[0-9]+%?$").matches(t)) return true
+        if (Regex("^[0-9]+[kKmMgG]?/?[sS]?$").matches(t)) return true
+        if (Regex("^(WiFi|5G|4G|3G|LTE|HD|VoLTE|蓝牙|静音|未知)$", RegexOption.IGNORE_CASE).matches(t)) return true
+        val shortUi = setOf("返回", "更多", "发送", "搜索", "关闭", "取消", "确定", "完成", "编辑", "删除", "收藏", "分享", "复制", "粘贴", "设置", "清空", "表情", "语音", "图片", "拍照", "相册", "位置", "加号", "菜单", "输入")
+        if (t in shortUi) return true
+        // 按钮/输入区控件通常是 clickable 且文本很短；正文段落即便可点击，通常也较长
+        if (runCatching { node.isClickable }.getOrDefault(false) && t.length <= 10) return true
+        return false
+    }
+
+    private fun collectScreenBlocks(): List<ScreenBlock> {
+        val blocks = ArrayList<ScreenBlock>()
+        val seen = HashSet<String>()
+        val height = resources.displayMetrics.heightPixels
+        fun addText(text: String, node: AccessibilityNodeInfo) {
+            val t = text.trim()
+            if (isNoiseText(t, node)) return
+            val rect = Rect(); runCatching { node.getBoundsInScreen(rect) }.getOrNull()
+            if (rect.width() <= 0 || rect.height() <= 0) return
+            if (rect.bottom <= 0 || rect.top >= height) return
+            val key = t.replace(Regex("\\s+"), " ")
+            if (!seen.add(key)) return
+            blocks.add(ScreenBlock(rect.top, rect.left, rect.bottom, t))
+        }
+        fun walk(node: AccessibilityNodeInfo?, depth: Int) {
+            if (node == null || depth > 40) return
+            if (!runCatching { node.isVisibleToUser }.getOrDefault(true)) return
+            val text = runCatching { node.text?.toString() ?: node.contentDescription?.toString() ?: "" }.getOrDefault("").trim()
+            var childText = false
+            val children = ArrayList<AccessibilityNodeInfo>()
+            for (i in 0 until node.childCount.coerceAtMost(80)) {
+                val c = runCatching { node.getChild(i) }.getOrNull() ?: continue
+                children.add(c)
+                if (runCatching { !c.text.isNullOrBlank() || !c.contentDescription.isNullOrBlank() }.getOrDefault(false)) childText = true
+            }
+            // 有可读子节点的容器不重复收父节点文本；文本节点通常就是叶子 staticText/span
+            if (text.isNotEmpty() && !childText && !isEditableNode(node)) addText(text, node)
+            for (c in children) walk(c, depth + 1)
+        }
+        for (root in roots()) walk(root, 0)
+        blocks.sortWith(compareBy<ScreenBlock> { it.top }.thenBy { it.left })
+        return blocks
+    }
+
+    /** Android 11+ 非 root 可直接用无障碍截图；FLAG_SECURE 会走 onFailure(errorCode=2)。 */
+    fun captureScreen(onDone: (Bitmap?) -> Unit) {
+        if (Build.VERSION.SDK_INT < 30) {
+            logger().w("shot", "无障碍截图需要 Android 11+")
+            onDone(null); return
+        }
+        try {
+            takeScreenshot(Display.DEFAULT_DISPLAY, mainExecutor, object : AccessibilityService.TakeScreenshotCallback {
+                override fun onSuccess(result: AccessibilityService.ScreenshotResult) {
+                    var bmp: Bitmap? = null
+                    try {
+                        val hw = result.hardwareBuffer
+                        val wrapped = if (hw != null) Bitmap.wrapHardwareBuffer(hw, result.colorSpace) else null
+                        if (wrapped != null) bmp = wrapped.copy(Bitmap.Config.ARGB_8888, false)
+                        hw?.close()
+                        if (wrapped != null) wrapped.recycle()
+                    } catch (e: Throwable) {
+                        logger().w("shot", "截图结果转换失败 " + (e.message ?: e.javaClass.simpleName))
+                    }
+                    onDone(bmp)
+                }
+                override fun onFailure(errorCode: Int) {
+                    logger().w("shot", "无障碍截图失败 error=" + errorCode + "（2 表示 FLAG_SECURE/系统保护窗口）")
+                    onDone(null)
+                }
+            })
+        } catch (e: Throwable) {
+            logger().w("shot", "takeScreenshot 调用失败 " + (e.message ?: e.javaClass.simpleName))
+            onDone(null)
+        }
     }
 
     /**

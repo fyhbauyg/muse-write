@@ -67,7 +67,13 @@
     "person_view",
     "psych",
     "context_source",
-    "context_file"
+    "context_file",
+    "context_order",
+    "vision_enabled",
+    "vision_api_host",
+    "vision_api_path",
+    "vision_api_key",
+    "vision_model"
   ],
   "properties": {
     "schema_version": {
@@ -490,15 +496,47 @@
         "auto",
         "accessibility",
         "clipboard",
-        "file"
+        "file",
+        "screen",
+        "vision"
       ],
       "default": "auto",
-      "description": "从哪儿取上文：自动/选中文字/剪贴板/文件"
+      "description": "从哪儿取上文：auto 按优先级顺序 / accessibility 只要输入框 / screen 只要屏幕文字 / clipboard 只要剪贴板 / file 只要文件 / vision 只要图片识别"
     },
     "context_file": {
       "type": "string",
       "default": "",
       "description": "上文文件路径（txt/md/docx）"
+    },
+    "context_order": {
+      "type": "string",
+      "default": "input,screen,clipboard,file,vision",
+      "description": "取材优先级（逗号分隔）：input=光标输入框, screen=无障碍整屏文字, clipboard=剪贴板, file=指定文件, vision=图片识别OCR。越靠前越优先；自动模式按此顺序取第一个有可用文本的来源。"
+    },
+    "vision_enabled": {
+      "type": "boolean",
+      "default": false,
+      "description": "是否启用图片识别（视觉模型）通道；开启后才允许把截图发送到配置的 Vision API"
+    },
+    "vision_api_host": {
+      "type": "string",
+      "default": "",
+      "description": "图片识别 Vision API 主机，例如 https://api.openai.com/v1；独立于主模型通道"
+    },
+    "vision_api_path": {
+      "type": "string",
+      "default": "",
+      "description": "图片识别 Vision API 路径；留空时自动补 /chat/completions"
+    },
+    "vision_api_key": {
+      "type": "string",
+      "default": "",
+      "description": "图片识别 Vision API 密钥"
+    },
+    "vision_model": {
+      "type": "string",
+      "default": "",
+      "description": "图片识别视觉模型名，例如 gpt-4o-mini / qwen-vl-max"
     }
   }
 }

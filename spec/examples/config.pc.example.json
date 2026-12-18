@@ -61,5 +61,11 @@
   "person_view": "auto",
   "psych": "auto",
   "context_source": "auto",
-  "context_file": ""
+  "context_file": "",
+  "context_order": "input,screen,clipboard,file,vision",
+  "vision_enabled": false,
+  "vision_api_host": "",
+  "vision_api_path": "",
+  "vision_api_key": "",
+  "vision_model": ""
 }

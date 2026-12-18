@@ -869,79 +869,109 @@ class FloatBallService : Service() {
             showError("MW-E140")
             return
         }
-        log.i("ui", "触发续写 prompt=" + prompt + " contextChars=" + cfg.contextChars)
-        val read = reader.readContext(cfg.contextChars)
-        val src = cfg.str("context_source").ifBlank { "auto" }
-        lastSourceLabel = ""
-        var context = if (read.ok && src != "clipboard" && src != "file") read.context else ""
-        if (context.isNotEmpty()) lastSourceLabel = "输入框"
-        log.i("ui", "取材来源=" + src + " 无障碍=" + (if (read.ok) read.context.length else "失败(" + read.code + ")"))
-        if (context.isEmpty() && (src == "auto" || src == "clipboard")) {
-            // Android 10+ 后台服务读 primaryClip 恒为空：先后台直读，读不到再短暂拉起透明 Activity 到前台读一次回传。
-            val now = System.currentTimeMillis()
-            val direct = runCatching {
-                val cm = getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
-                cm.primaryClip?.getItemAt(0)?.coerceToText(this)?.toString().orEmpty()
-            }.getOrDefault("")
-            val clip = when {
-                direct.trim().isNotEmpty() -> direct
-                now - gatedClipAt < 8000L -> gatedClip
-                else -> ""
+        log.i("ui", "触发续写 prompt=" + prompt + " contextChars=" + cfg.contextChars + " source=" + cfg.str("context_source"))
+        generateJob?.cancel()
+        generateJob = scope.launch {
+            var context = ""
+            var label = ""
+            var lastCode = "MW-E141"
+            val srcSel = cfg.str("context_source").ifBlank { "auto" }
+            val rawOrder = if (srcSel == "auto") cfg.str("context_order") else srcSel
+            val order = rawOrder.split(",").map { it.trim().lowercase() }.filter { it.isNotEmpty() }
+                .ifEmpty { listOf("input", "screen", "clipboard", "file", "vision") }
+            // 兼容旧枚举：accessibility = 输入框；input 也指向输入框
+            for (token in order) {
+                val src = if (token == "accessibility") "input" else token
+                when (src) {
+                    "input" -> {
+                        val read = reader.readContext(cfg.contextChars)
+                        if (read.ok && read.context.isNotEmpty()) { context = read.context; label = "输入框"; break }
+                        lastCode = read.code
+                        log.i("ui", "取材 input 失败 code=" + read.code)
+                    }
+                    "screen" -> {
+                        val read = reader.readScreenContext(cfg.contextChars)
+                        if (read.ok && read.context.isNotEmpty()) { context = read.context; label = "屏幕文字"; break }
+                        lastCode = read.code
+                        log.i("ui", "取材 screen 失败 code=" + read.code)
+                    }
+                    "clipboard" -> {
+                        val now = System.currentTimeMillis()
+                        val direct = runCatching {
+                            val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                            cm.primaryClip?.getItemAt(0)?.coerceToText(this@FloatBallService)?.toString().orEmpty()
+                        }.getOrDefault("")
+                        val clip = when {
+                            direct.trim().isNotEmpty() -> direct
+                            now - gatedClipAt < 8000L -> gatedClip
+                            else -> ""
+                        }
+                        if (clip.trim().isNotEmpty()) {
+                            context = com.congge.musewrite.core.ContextWindow.extract(clip, clip.length, cfg.contextChars)
+                            label = "剪贴板"; break
+                        }
+                        lastCode = "MW-E141"
+                        log.i("ui", "取材 clipboard 为空")
+                    }
+                    "file" -> {
+                        val uriStr = com.congge.musewrite.core.MwConfigStore.prefs(this@FloatBallService).getString("context_file_uri", "").orEmpty()
+                        if (uriStr.isNotBlank()) {
+                            val fileText = withContext(Dispatchers.IO) {
+                                runCatching { com.congge.musewrite.core.TextExtract.read(this@FloatBallService, android.net.Uri.parse(uriStr)) }.getOrNull().orEmpty()
+                            }
+                            if (fileText.trim().isNotEmpty()) {
+                                context = com.congge.musewrite.core.ContextWindow.extract(fileText, fileText.length, cfg.contextChars)
+                                label = "指定文件"; break
+                            }
+                        }
+                        log.i("ui", "取材 file 为空")
+                    }
+                    "vision" -> {
+                        if (!cfg.bool("vision_enabled")) { log.i("ui", "取材 vision 已关闭，跳过"); continue }
+                        val text = captureVisionText(reader)
+                        if (text.isNotBlank()) {
+                            context = com.congge.musewrite.core.ContextWindow.extract(text, text.length, cfg.contextChars)
+                            label = "图片识别"; break
+                        }
+                        lastCode = "MW-E141"
+                        log.w("ui", "取材 vision 为空/失败")
+                    }
+                }
             }
-            log.i("ui", "剪贴板读取 direct=" + direct.length + " gated=" + (if (now - gatedClipAt < 8000L) gatedClip.length else -1) + " sinceTry=" + (now - clipboardGateTriedAt))
-            if (clip.trim().isNotEmpty()) {
-                context = com.congge.musewrite.core.ContextWindow.extract(clip, clip.length, cfg.contextChars)
-                lastSourceLabel = "剪贴板"
-                log.i("ui", "无障碍读不到正文，改用剪贴板作上文 len=" + context.length)
-            } else {
-                log.w("ui", "剪贴板没有可用文字")
+            if (context.isEmpty() && (srcSel == "auto" || srcSel == "clipboard")) {
+                // 已有旧版透明 Activity 剪贴板读取兜底：仅当自动链全部失败且最近没试过时使用
+                val now = System.currentTimeMillis()
                 if (now - clipboardGateTriedAt > 5000L) {
                     clipboardGateTriedAt = now
-                    log.i("ui", "拉起透明剪贴板读取中转")
+                    log.i("ui", "自动取材全部为空，拉起透明剪贴板读取中转")
                     runCatching {
-                        startActivity(Intent(this, com.congge.musewrite.ui.ClipboardActivity::class.java)
+                        startActivity(Intent(this@FloatBallService, com.congge.musewrite.ui.ClipboardActivity::class.java)
                             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION or Intent.FLAG_ACTIVITY_CLEAR_TOP)
                             .putExtra("prompt", prompt))
                     }.onFailure { log.w("ui", "clipboard gate launch failed " + (it.message ?: "")) }
                     setIslandState("◌ 灵感续 · 读取剪贴板…")
-                    return
+                    return@launch
                 }
             }
-        }
-        if (context.isEmpty() && (src == "auto" || src == "file")) {
-            // 第三种来源：用户在设置里指定的文件（MT 这类自绘编辑器只能这样）
-            val uriStr = com.congge.musewrite.core.MwConfigStore.prefs(this).getString("context_file_uri", "").orEmpty()
-            if (uriStr.isNotBlank()) {
-                val fileText = runCatching {
-                    com.congge.musewrite.core.TextExtract.read(this, android.net.Uri.parse(uriStr))
-                }.getOrNull().orEmpty()
-                if (fileText.trim().isNotEmpty()) {
-                    context = com.congge.musewrite.core.ContextWindow.extract(fileText, fileText.length, cfg.contextChars)
-                    lastSourceLabel = "指定文件"
-                    log.i("ui", "无障碍/剪贴板都拿不到，改用指定文件作法上文 len=" + context.length)
+            if (context.isEmpty()) {
+                log.w("ui", "读上文失败 code=" + lastCode + " source=" + srcSel)
+                if (srcSel == "vision" && !cfg.bool("vision_enabled")) {
+                    showFail(Contract.GenerateResult.Fail("MW-E999", "图片识别通道未启用", "设置 → 图片识别 打开开关并填写 Vision API 主机、模型、密钥，或改用其他取材来源。"))
+                } else if (lastCode == "MW-E141") {
+                    showFail(Contract.GenerateResult.Fail("MW-E141",
+                        "找不到可自动读取的文字（输入框、屏幕文字、剪贴板、文件、图片识别都没拿到）。",
+                        "可直接选一种取材来源重试；或复制文字到剪贴板。微信等自绘输入框优先在设置里把「从哪儿取上文」改为屏幕文字/剪贴板/图片识别。"))
+                } else {
+                    showError(lastCode)
                 }
+                return@launch
             }
-        }
-        if (context.isEmpty()) {
-            log.w("ui", "读上文失败 code=" + (if (read.ok) "MW-E160" else read.code))
-            if (read.code == "MW-E141" && (src == "auto" || src == "clipboard")) {
-                // 微信等自绘输入框不暴露给无障碍：直接把原因和可执行办法说出来
-                showFail(Contract.GenerateResult.Fail("MW-E141",
-                    "找不到可自动读取的输入框（微信这类自绘输入框常见），剪贴板里也没有可用的文字。",
-                    "在输入框里长按 → 全选 → 复制，再点「再试一次」。设置 →「从哪儿取上文」可改为剪贴板。"))
-            } else {
-                showError(if (read.ok) "MW-E160" else read.code)
-            }
-            return
-        }
-        log.i("ui", "上文已取到 len=" + context.length)
-        val style = currentStyle
-        val extra = cfg.str("system_extra")
-        log.i("ui", "style=" + currentStyle + " extraLen=" + extra.length + " 准备发请求")
-        generateJob?.cancel()
-        runCatching { showLoading(prompt) }.onFailure { log.w("ui", "showLoading 失败 " + it) }
-        generateJob = scope.launch {
-            log.i("ui", "协程开始")
+            lastSourceLabel = label
+            log.i("ui", "上文已取到 len=" + context.length + " 来源=" + label)
+            val style = currentStyle
+            val extra = cfg.str("system_extra")
+            log.i("ui", "style=" + currentStyle + " extraLen=" + extra.length + " 准备发请求")
+            runCatching { showLoading(prompt) }.onFailure { log.w("ui", "showLoading 失败 " + it) }
             var failure: Throwable? = null
             val result = withContext(Dispatchers.IO) {
                 runCatching { generator.generate(context, style, prompt) }
@@ -966,6 +996,37 @@ class FloatBallService : Service() {
                     showFail(result)
                 }
             }
+        }
+    }
+
+    /** 隐藏自己的悬浮球/面板/灵动岛 → 无障碍截图 → 独立 Vision 通道 OCR → 恢复悬浮层。 */
+    private suspend fun captureVisionText(reader: ReaderService): String {
+        if (android.os.Build.VERSION.SDK_INT < 30) {
+            log.w("vision", "Android 10 及以下不支持无障碍截图，跳过 vision")
+            return ""
+        }
+        val ballWas = ball?.visibility
+        val panelWas = panel?.visibility
+        val islandWas = island?.visibility
+        try {
+            runCatching { ball?.visibility = View.INVISIBLE }
+            runCatching { panel?.visibility = View.INVISIBLE }
+            runCatching { island?.visibility = View.INVISIBLE }
+            kotlinx.coroutines.delay(150L)
+            val bmp = kotlinx.coroutines.suspendCancellableCoroutine<android.graphics.Bitmap?> { cont ->
+                reader.captureScreen { shot -> if (cont.isActive) cont.resumeWith(Result.success(shot)) }
+            }
+            if (bmp == null) { log.w("vision", "截图失败，vision 跳过"); return "" }
+            return try {
+                withContext(Dispatchers.IO) {
+                    runCatching { com.congge.musewrite.core.VisionClient(cfg, log).ocr(bmp) }
+                        .onFailure { log.w("vision", "OCR 失败 " + it.message) }.getOrDefault("")
+                }
+            } finally { runCatching { bmp.recycle() } }
+        } finally {
+            runCatching { if (ballWas != null) ball?.visibility = ballWas }
+            runCatching { if (panelWas != null) panel?.visibility = panelWas }
+            runCatching { if (islandWas != null) island?.visibility = islandWas }
         }
     }
 

@@ -263,14 +263,18 @@ class SettingsActivity : Activity() {
         root.addView(section("续写取材"))
         spinnerField(
             root, "context_source", "从哪儿取上文",
-            listOf("auto", "accessibility", "clipboard", "file"),
+            listOf("auto", "accessibility", "screen", "clipboard", "file", "vision"),
             listOf(
-                "自动：输入框 → 剪贴板 → 文件",
-                "只要输入框（无障碍读到的正文）",
+                "自动：按下方优先级顺序依次尝试",
+                "只要输入框（无障碍读光标前正文）",
+                "只要屏幕文字（无障碍整屏识别）",
                 "只要剪贴板（先复制再点悬浮球）",
-                "只要文件（设置里选的那个文件）"
+                "只要文件（设置里选的那个文件）",
+                "只要图片识别（截图交给视觉模型 OCR）"
             )
         )
+        editField(root, "context_order", "取材优先级 context_order",
+            "input,screen,clipboard,file,vision（逗号分隔，越前越优先）", false)
         val ctxRow = LinearLayout(this)
         ctxRow.orientation = LinearLayout.HORIZONTAL
         ctxRow.addView(UiKit.button(this, "选一个文件当上文", false) {
@@ -294,6 +298,14 @@ class SettingsActivity : Activity() {
             if (cur.isBlank()) "当前：自动（无障碍读不到时试剪贴板）" else "当前：文件 " + cur.takeLast(40),
             12f, UiKit.SUB))
         root.addView(UiKit.label(this, "编辑器（如 MT 文本编辑器）不把正文暴露给无障碍时，指定这个 txt/docx，续写就取它末尾当上文。", 12f, UiKit.SUB))
+
+        root.addView(section("图片识别（视觉模型 OCR）"))
+        switchField(root, "vision_enabled", "启用图片识别通道（截图会发送到下面配置的 Vision API）")
+        editField(root, "vision_api_host", "Vision API 主机 vision_api_host", "例如 https://api.openai.com/v1", false)
+        editField(root, "vision_api_path", "Vision API 路径 vision_api_path", "留空自动补 /chat/completions", false)
+        editField(root, "vision_api_key", "Vision API 密钥 vision_api_key", "留空表示不发 Authorization", false, password = true)
+        editField(root, "vision_model", "视觉模型 vision_model", "例如 gpt-4o-mini / qwen-vl-max", false)
+        root.addView(UiKit.label(this, "仅在「从哪儿取上文」选 vision、或自动顺序轮到 vision 且已开启时才会截图上传；会先隐藏 MuseWrite 自己的悬浮窗。Android 11+ 用无障碍截图，FLAG_SECURE 页面会被系统拦下并自动回退其他来源。", 12f, UiKit.SUB))
 
         val foot = UiKit.label(this, "配置字段与 PC 端完全同名，导出的 config.json 可直接互拷。", 12f, UiKit.SUB)
         foot.setPadding(0, UiKit.dp(this, 12f), 0, UiKit.dp(this, 24f))

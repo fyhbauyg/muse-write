@@ -163,7 +163,13 @@ DEFAULT_CONFIG = {
     "person_view": "auto",
     "psych": "auto",
     "context_source": "auto",
+    "context_order": "input,screen,clipboard,file,vision",
     "context_file": "",
+    "vision_enabled": False,
+    "vision_api_host": "",
+    "vision_api_path": "",
+    "vision_api_key": "",
+    "vision_model": "",
     "system_extra": "",
     "min_chars": 8,
     "max_chars": 160,
@@ -574,11 +580,14 @@ PSYCH_LABELS = {
     "free": "心理自由（可以大段内心独白）",
 }
 CONTEXT_SOURCE_LABELS = {
-    "auto": "自动：选中文字 / 输入框全文 → 文件",
+    "auto": "自动：按优先级顺序取第一个有文字的来源",
     "accessibility": "只要输入框（选区或整段文字）",
+    "screen": "只要屏幕文字（无障碍整屏，Android）",
     "clipboard": "只要剪贴板（先复制再生成）",
     "file": "只要文件（下面选的那个）",
+    "vision": "只要图片识别（视觉模型 OCR，Android）",
 }
+PC_CONTEXT_SOURCES = ["auto", "accessibility", "clipboard", "file"]
 THINKING_EFFORT_LABELS = {"off": "关闭（默认，不思考）", "low": "低（思考预算 1024）", "medium": "中（思考预算 4096）", "high": "高（思考预算 8192）"}
 THINKING_API_LABELS = {"auto": "自动（按模型名识别）", "qwen": "Qwen3.x / Qwen3.5（enable_thinking + thinking_budget）", "openai": "OpenAI 系（reasoning_effort）", "deepseek": "DeepSeek（thinking；V4 加 reasoning_effort）", "openrouter": "OpenRouter（reasoning）", "none": "不发送思考参数"}
 ENUM_LABELS = {"person_view": PERSON_LABELS, "psych": PSYCH_LABELS, "context_source": CONTEXT_SOURCE_LABELS,
@@ -2880,6 +2889,7 @@ def apply_mw_theme(root):
 PC_UI_HIDDEN_KEYS = {
     "float_ball_enabled", "float_ball_tap_action", "float_ball_long_press_action", "notification_enabled",
     "schema_version", "candidate_count", "sentences_min", "log_redact",
+    "context_order", "vision_enabled", "vision_api_host", "vision_api_path", "vision_api_key", "vision_model",
 }
 
 
@@ -3092,9 +3102,13 @@ class SettingsDialog:
             widget = ttk.Checkbutton(parent, variable=var)
         elif kind == "enum":
             raw_values = self.enums.get(key) or [str(value)]
+            if key == "context_source":
+                raw_values = [v for v in raw_values if v in PC_CONTEXT_SOURCES]
             labels_map = ENUM_LABELS.get(key, {})
             options = [labels_map.get(v, v) for v in raw_values]
             cur = "" if value is None else str(value)
+            if key == "context_source" and cur not in raw_values:
+                cur = "auto"
             var = tk.StringVar(value=labels_map.get(cur, cur))
             widget = ttk.Combobox(parent, textvariable=var, values=options, state="readonly")
         elif kind == "vendor":
@@ -4027,6 +4041,9 @@ class MuseWriteApp:
         """按「从哪儿取上文」取材：输入框（选区或整段文字）/ 剪贴板 / 文件。
         自动 = 选中文字 → 当前输入框整段 → 指定文件；剪贴板只在明确选择「只要剪贴板」时使用（避免拿到过期剪贴板）。"""
         src = str(self.cfg.get("context_source") or "auto")
+        if src not in ("auto", "accessibility", "clipboard", "file"):
+            # screen / vision 是 Android 专用来源；PC 上回退到自动链（输入框 → 文件）
+            src = "auto"
         log = getattr(self, "log", None)
         self.last_source_label = "未知"
         if src == "file":
@@ -4576,7 +4593,7 @@ def selftest(verbose=False):
     schema = load_schema()
     check("config.schema.json 可加载", schema is not None, find_resource("config.schema.json") or "未找到")
     required = set((schema or {}).get("required") or [])
-    check("配置字段数与契约一致（63）", len(DEFAULT_CONFIG) == 63, "实际 " + str(len(DEFAULT_CONFIG)))
+    check("配置字段数与契约一致（69）", len(DEFAULT_CONFIG) == 69, "实际 " + str(len(DEFAULT_CONFIG)))
     check("默认字段集合与 schema required 一致", set(DEFAULT_CONFIG) == required,
           "多出 " + str(sorted(set(DEFAULT_CONFIG) - required)) + " 缺少 " + str(sorted(required - set(DEFAULT_CONFIG))))
     props = (schema or {}).get("properties") or {}
@@ -4947,5 +4964,4 @@ def selftest(verbose=False):
 
 if __name__ == "__main__":
     sys.exit(main())
-
 
