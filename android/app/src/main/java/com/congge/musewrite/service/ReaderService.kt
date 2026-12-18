@@ -216,7 +216,7 @@ class ReaderService : AccessibilityService() {
         return Target(node, text, start, end)
     }
 
-    fun currentTarget(): Target? {
+    fun currentTarget(requireInput: Boolean = false): Target? {
         // 先看系统报告的「输入焦点」节点：微信等自绘输入框 (mmui::ChatInputField) 的 text 可能不暴露，
         // 但节点本身仍是焦点输入控件，回填时可以尝试 ACTION_SET_TEXT / ACTION_PASTE。
         val focus = runCatching { findFocus(AccessibilityNodeInfo.FOCUS_INPUT) }.getOrNull()
@@ -241,7 +241,7 @@ class ReaderService : AccessibilityService() {
                 logger().i("a11y", "target found(editable len=" + runCatching { editable.text?.length ?: 0 }.getOrDefault(0) + ") " + diagnostics)
                 return toTarget(editable)
             }
-            val carrier = findTextCarrier(root)
+            val carrier = if (requireInput) null else findTextCarrier(root)
             if (carrier != null) {
                 diagnostics.append(root.packageName).append(":carrier;")
                 logger().i("a11y", "target found(carrier) " + diagnostics)
@@ -263,7 +263,9 @@ class ReaderService : AccessibilityService() {
 
     /** 读光标前上文（§2.1），失败给出 MW-E141 / MW-E160。 */
     fun readContext(contextChars: Int): ReadResult {
-        val target = currentTarget() ?: return ReadResult(false, "", "MW-E141")
+        // 读上文时 input 必须来自真正的输入框/输入焦点；静态正文不能冒充输入框，
+        // 否则在普通阅读页上 input 永远“成功”，auto 顺序里的 screen 永远轮不到。
+        val target = currentTarget(requireInput = true) ?: return ReadResult(false, "", "MW-E141")
         var ctx = ContextWindow.extract(target.text, target.selStart, contextChars)
         if (ctx.isEmpty() && target.text.isNotEmpty()) {
             // 光标位不可用（有些编辑器给 0 或 -1）时，退化为「取正文末尾」当上文，总比直接报 E160 有用

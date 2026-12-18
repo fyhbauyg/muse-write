@@ -16,6 +16,53 @@ import java.util.concurrent.TimeUnit
 class VisionClient(private val cfg: MwConfig, private val log: MwLog) {
     private val jsonType = "application/json; charset=utf-8".toMediaType()
 
+    /** Vision API key：优先专用 vision_api_key；留空时复用已保存的 GLM 厂商密钥。 */
+    private fun apiKey(): String {
+        val direct = cfg.str("vision_api_key").trim()
+        if (direct.isNotEmpty()) return direct
+        val vault = runCatching { JSONObject(cfg.str("api_key_by_vendor")) }.getOrNull() ?: return ""
+        for (vid in listOf("glm", "glm-coding", "zai", "zai-coding-cn")) {
+            val key = KeyVault.activeKey(vault, vid)
+            if (key.isNotBlank()) return key
+        }
+        // 兼容：用户把 GLM 密钥填在了主模型的「API 密钥」里，且 Vision 沿用同一个 GLM 域名。
+        val host = cfg.str("vision_api_host").lowercase()
+        if (host.contains("bigmodel.cn") || host.contains("z.ai")) {
+            val current = cfg.str("api_key").trim()
+            if (current.isNotEmpty()) return current
+        }
+        return ""
+    }
+
+    /** 拉取视觉模型列表：GET {vision_api_host}/models。 */
+    fun listModels(): List<String> {
+        val host = cfg.str("vision_api_host").trim().trimEnd('/').removeSuffix("/chat/completions")
+        if (host.isBlank()) throw IllegalStateException("未配置 Vision API 主机")
+        val key = apiKey()
+        val req = Request.Builder().url(host + "/models")
+            .header("Accept", "application/json")
+            .apply { if (key.isNotEmpty()) header("Authorization", "Bearer " + key) }
+            .get().build()
+        val client = OkHttpClient.Builder()
+            .connectTimeout(12, TimeUnit.SECONDS)
+            .readTimeout(25, TimeUnit.SECONDS)
+            .build()
+        client.newCall(req).execute().use { resp ->
+            val raw = resp.body?.string().orEmpty()
+            if (!resp.isSuccessful) throw IllegalStateException("Vision API HTTP " + resp.code + "：" + raw.take(160))
+            val root = runCatching { JSONObject(raw) }.getOrElse { throw IllegalStateException("返回非 JSON：" + raw.take(120)) }
+            val arr = root.optJSONArray("data") ?: root.optJSONArray("models") ?: runCatching { JSONArray(raw) }.getOrNull()
+                ?: throw IllegalStateException("返回缺少 data/models")
+            val out = ArrayList<String>()
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i)
+                val id = o?.optString("id")?.trim().orEmpty().ifBlank { arr.optString(i).trim() }
+                if (id.isNotEmpty() && !out.contains(id)) out.add(id)
+            }
+            return out
+        }
+    }
+
     private fun prepareImage(src: Bitmap): String {
         var bmp = src
         val maxDim = maxOf(bmp.width, bmp.height)
@@ -24,8 +71,10 @@ class VisionClient(private val cfg: MwConfig, private val log: MwLog) {
             val w = (bmp.width * scale).toInt().coerceAtLeast(1)
             val h = (bmp.height * scale).toInt().coerceAtLeast(1)
             val scaled = Bitmap.createScaledBitmap(bmp, w, h, true)
-            if (scaled !== bmp) { scaled.recycle() }
-            bmp = scaled
+            if (scaled !== bmp) {
+                bmp.recycle()
+                bmp = scaled
+            }
         }
         val out = ByteArrayOutputStream()
         bmp.compress(Bitmap.CompressFormat.JPEG, 85, out)
@@ -40,7 +89,7 @@ class VisionClient(private val cfg: MwConfig, private val log: MwLog) {
         if (host.isBlank() || endpoint.isBlank()) throw IllegalStateException("未配置 Vision API 主机")
         val model = cfg.str("vision_model").trim()
         if (model.isBlank()) throw IllegalStateException("未配置 vision_model")
-        val key = cfg.str("vision_api_key").trim()
+        val key = apiKey()
         val b64 = prepareImage(image)
         log.i("vision", "POST " + endpoint + " model=" + model + " image_chars=" + b64.length)
 

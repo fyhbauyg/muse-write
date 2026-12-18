@@ -77,6 +77,8 @@ class SettingsActivity : Activity() {
     private var lastVendorId = "custom"
     private var apiPreviewLabel: TextView? = null
     private var keyListBox: LinearLayout? = null
+    private var visionVendorIds: List<String> = emptyList()
+    private var visionVendorSp: Spinner? = null
 
     private lateinit var styleValues: List<String>
     private lateinit var styleLabels: List<String>
@@ -225,6 +227,39 @@ class SettingsActivity : Activity() {
         readOnly.setPadding(0, UiKit.dp(this, 2f), 0, 0)
         root.addView(readOnly)
 
+        root.addView(section("图片识别（视觉模型 OCR）"))
+        switchField(root, "vision_enabled", "启用图片识别通道（截图会发送到下面配置的 Vision API）")
+        // vendors 已含 custom 项，直接完整复用，避免重复/漏项；与主模型共用同一份厂商目录
+        val visionPresetNames = vendors.map { if (it.id == "custom") "自定义 / 未选择预设" else it.name }
+        visionVendorIds = vendors.map { it.id }
+        root.addView(UiKit.label(this, "图片识别厂商预设（完整 ${vendors.size} 项，与主模型共用 Chatbox / DSH 厂商目录；选中自动填 Host、路径和视觉模型）", 12f, UiKit.SUB))
+        val visionPresetSp = Spinner(this)
+        visionPresetSp.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_item, visionPresetNames).apply {
+            setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
+        }
+        visionPresetSp.setPadding(0, UiKit.dp(this, 4f), 0, UiKit.dp(this, 4f))
+        root.addView(visionPresetSp)
+        visionVendorSp = visionPresetSp
+        visionPresetSp.onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: android.widget.AdapterView<*>?, view: View?, position: Int, id: Long) {
+                if (bindingValues || !vendorReady) return
+                applyVisionVendorPreset(position)
+            }
+            override fun onNothingSelected(parent: android.widget.AdapterView<*>?) = Unit
+        }
+        root.addView(UiKit.label(this, "选中后会自动填入 Vision 主机、路径和该厂商的视觉模型；也可在下面手动修改，或点「拉取列表」从接口读取真实模型。", 12f, UiKit.SUB))
+        editField(root, "vision_api_host", "Vision API 主机 vision_api_host", "例如 https://api.openai.com/v1", false)
+        editField(root, "vision_api_path", "Vision API 路径 vision_api_path", "留空自动补 /chat/completions", false)
+        editField(root, "vision_api_key", "Vision API 密钥 vision_api_key", "留空自动复用已保存的 GLM API 密钥", false, password = true)
+        val visionModelRow = LinearLayout(this)
+        visionModelRow.orientation = LinearLayout.HORIZONTAL
+        visionModelRow.gravity = Gravity.CENTER_VERTICAL
+        val visionModelInput = editField(visionModelRow, "vision_model", "视觉模型 vision_model", "例如 glm-5v-turbo / gpt-4o-mini", false, weight = true)
+        visionModelRow.addView(UiKit.spacer(this, 8f))
+        visionModelRow.addView(UiKit.button(this, "拉取列表", false) { fetchVisionModels() })
+        root.addView(visionModelRow)
+        root.addView(UiKit.label(this, "仅在「从哪儿取上文」选 vision、或自动顺序轮到 vision 且已开启时才会截图上传；会先隐藏 MuseWrite 自己的悬浮窗。Android 11+ 用无障碍截图，FLAG_SECURE 页面会被系统拦下并自动回退其他来源。", 12f, UiKit.SUB))
+
         // 回填
         root.addView(section("回填"))
         switchField(root, "insert_append_at_cursor", "插在光标处（关掉 = 追加到文末）")
@@ -242,23 +277,6 @@ class SettingsActivity : Activity() {
         checkField(root, "float_ball_enabled", "悬浮窗（悬浮球 + 候选面板）")
         checkField(root, "ui_island_enabled", "灵动岛（顶部胶囊）")
         checkField(root, "notification_enabled", "通知栏（常驻通知与快捷按钮）")
-
-        // 底部按钮
-        val save = LinearLayout(this)
-        save.orientation = LinearLayout.HORIZONTAL
-        save.setPadding(0, UiKit.dp(this, 18f), 0, 0)
-        save.addView(UiKit.button(this, "保存", true) { saveAndExit() })
-        save.addView(UiKit.spacer(this, 8f))
-        save.addView(UiKit.button(this, "恢复默认", false) { resetToDefault() })
-        root.addView(save)
-
-        val io = LinearLayout(this)
-        io.orientation = LinearLayout.HORIZONTAL
-        io.setPadding(0, UiKit.dp(this, 8f), 0, 0)
-        io.addView(UiKit.button(this, "导出配置", false) { exportConfig() })
-        io.addView(UiKit.spacer(this, 8f))
-        io.addView(UiKit.button(this, "导入配置", false) { importConfig() })
-        root.addView(io)
 
         root.addView(section("续写取材"))
         spinnerField(
@@ -299,13 +317,22 @@ class SettingsActivity : Activity() {
             12f, UiKit.SUB))
         root.addView(UiKit.label(this, "编辑器（如 MT 文本编辑器）不把正文暴露给无障碍时，指定这个 txt/docx，续写就取它末尾当上文。", 12f, UiKit.SUB))
 
-        root.addView(section("图片识别（视觉模型 OCR）"))
-        switchField(root, "vision_enabled", "启用图片识别通道（截图会发送到下面配置的 Vision API）")
-        editField(root, "vision_api_host", "Vision API 主机 vision_api_host", "例如 https://api.openai.com/v1", false)
-        editField(root, "vision_api_path", "Vision API 路径 vision_api_path", "留空自动补 /chat/completions", false)
-        editField(root, "vision_api_key", "Vision API 密钥 vision_api_key", "留空表示不发 Authorization", false, password = true)
-        editField(root, "vision_model", "视觉模型 vision_model", "例如 gpt-4o-mini / qwen-vl-max", false)
-        root.addView(UiKit.label(this, "仅在「从哪儿取上文」选 vision、或自动顺序轮到 vision 且已开启时才会截图上传；会先隐藏 MuseWrite 自己的悬浮窗。Android 11+ 用无障碍截图，FLAG_SECURE 页面会被系统拦下并自动回退其他来源。", 12f, UiKit.SUB))
+        // 操作按钮放在整个设置页最底部，改完图片识别等下面字段后顺手就能保存
+        val save = LinearLayout(this)
+        save.orientation = LinearLayout.HORIZONTAL
+        save.setPadding(0, UiKit.dp(this, 18f), 0, 0)
+        save.addView(UiKit.button(this, "保存", true) { saveAndExit() })
+        save.addView(UiKit.spacer(this, 8f))
+        save.addView(UiKit.button(this, "恢复默认", false) { resetToDefault() })
+        root.addView(save)
+
+        val io = LinearLayout(this)
+        io.orientation = LinearLayout.HORIZONTAL
+        io.setPadding(0, UiKit.dp(this, 8f), 0, 0)
+        io.addView(UiKit.button(this, "导出配置", false) { exportConfig() })
+        io.addView(UiKit.spacer(this, 8f))
+        io.addView(UiKit.button(this, "导入配置", false) { importConfig() })
+        root.addView(io)
 
         val foot = UiKit.label(this, "配置字段与 PC 端完全同名，导出的 config.json 可直接互拷。", 12f, UiKit.SUB)
         foot.setPadding(0, UiKit.dp(this, 12f), 0, UiKit.dp(this, 24f))
@@ -673,6 +700,46 @@ class SettingsActivity : Activity() {
         }
         lastVendorId = cfg.str("vendor_preset").ifBlank { "custom" }
         renderKeyRows()
+        visionVendorSp?.let { sp ->
+            val host = cfg.str("vision_api_host").trim().trimEnd('/')
+            val path = cfg.str("vision_api_path").trim()
+            var idx = 0
+            if (host.isNotBlank()) {
+                for (i in 1 until visionVendorIds.size) {
+                    val v = vendors.firstOrNull { it.id == visionVendorIds[i] } ?: continue
+                    if (v.apiHost.trimEnd('/') == host && (path.isBlank() || v.apiPath == path)) { idx = i; break }
+                }
+                if (idx == 0) {
+                    for (i in 1 until visionVendorIds.size) {
+                        val v = vendors.firstOrNull { it.id == visionVendorIds[i] } ?: continue
+                        if (v.apiHost.trimEnd('/') == host) { idx = i; break }
+                    }
+                }
+            }
+            sp.setSelection(idx)
+        }
+    }
+
+    private fun pickVisionModel(models: List<String>): String {
+        val signals = listOf("vision", "-vl", "vl-", "4o", "omni", "5v", "4v", "3v", "2v")
+        return models.firstOrNull { m -> val l = m.lowercase(); signals.any { l.contains(it) } }
+            ?: models.firstOrNull().orEmpty()
+    }
+
+    private fun applyVisionVendorPreset(position: Int) {
+        if (bindingValues || !vendorReady) return
+        val id = visionVendorIds.getOrNull(position) ?: return
+        if (id == "custom") {
+            edits["vision_api_host"]?.setText("")
+            edits["vision_api_path"]?.setText("")
+            edits["vision_model"]?.setText("")
+            return
+        }
+        val v = vendors.firstOrNull { it.id == id } ?: return
+        edits["vision_api_host"]?.setText(v.apiHost)
+        edits["vision_api_path"]?.setText(v.apiPath.ifBlank { com.congge.musewrite.core.ApiUrl.DEFAULT_PATH })
+        val vm = pickVisionModel(v.models)
+        if (vm.isNotBlank()) edits["vision_model"]?.setText(vm)
     }
 
     private fun collect(cfg: MwConfig) {
@@ -779,6 +846,38 @@ class SettingsActivity : Activity() {
             }
             .setNegativeButton("取消", null)
             .show()
+    }
+
+    private fun showVisionModels(models: List<String>) {
+        AlertDialog.Builder(this@SettingsActivity)
+            .setTitle("选择视觉模型")
+            .setItems(models.toTypedArray()) { _, which ->
+                edits["vision_model"]?.setText(models[which])
+            }
+            .setNegativeButton("取消", null)
+            .show()
+    }
+
+    private fun fetchVisionModels() {
+        val next = cfg.copyOf()
+        collect(next)
+        if (next.str("vision_api_host").trim().isBlank()) {
+            toast("先填 Vision API 主机")
+            return
+        }
+        scope.launch {
+            var failure: String? = null
+            val models = withContext(Dispatchers.IO) {
+                runCatching {
+                    com.congge.musewrite.core.VisionClient(next, MwLog(this@SettingsActivity, next)).listModels()
+                }.onFailure { failure = it.message ?: it.javaClass.simpleName }.getOrDefault(emptyList())
+            }
+            if (models.isEmpty()) {
+                toast(if (failure == null) "接口没返回任何模型，可直接手填模型名" else "取视觉模型列表失败：" + failure)
+                return@launch
+            }
+            showVisionModels(models)
+        }
     }
 
     /** 只做一件事：拿当前地址打一次 /v1/models，把真实结果说出来，排障用。 */

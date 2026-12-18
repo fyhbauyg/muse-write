@@ -566,7 +566,8 @@ class FloatBallService : Service() {
             if (focusable) {
                 WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
             } else {
-                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                // 结果/加载面板不能抢输入焦点，也不能把目标 App 的输入法顶掉，否则微信等自绘输入框在点候选后无法粘贴。
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM
             },
             PixelFormat.TRANSLUCENT,
         )
@@ -1019,6 +1020,10 @@ class FloatBallService : Service() {
             if (bmp == null) { log.w("vision", "截图失败，vision 跳过"); return "" }
             return try {
                 withContext(Dispatchers.IO) {
+                    if (looksBlankForOcr(bmp)) {
+                        log.w("vision", "截图内容几乎全黑，疑似 FLAG_SECURE/黑屏窗口，vision 跳过")
+                        return@withContext ""
+                    }
                     runCatching { com.congge.musewrite.core.VisionClient(cfg, log).ocr(bmp) }
                         .onFailure { log.w("vision", "OCR 失败 " + it.message) }.getOrDefault("")
                 }
@@ -1028,6 +1033,27 @@ class FloatBallService : Service() {
             runCatching { if (panelWas != null) panel?.visibility = panelWas }
             runCatching { if (islandWas != null) island?.visibility = islandWas }
         }
+    }
+
+    /** 采样画面中央，整片纯黑时视为 FLAG_SECURE/黑屏：takeScreenshot 可能成功返回全黑图而不是走 onFailure。 */
+    private fun looksBlankForOcr(bmp: android.graphics.Bitmap): Boolean {
+        val w = bmp.width; val h = bmp.height
+        if (w < 10 || h < 10) return true
+        val stepX = maxOf(1, w / 64); val stepY = maxOf(1, h / 64)
+        var dark = 0; var total = 0
+        var y = h / 10
+        while (y < h * 9 / 10) {
+            var x = w / 10
+            while (x < w * 9 / 10) {
+                val c = bmp.getPixel(x, y)
+                val sum = android.graphics.Color.red(c) + android.graphics.Color.green(c) + android.graphics.Color.blue(c)
+                if (sum < 24) dark++
+                total++
+                x += stepX
+            }
+            y += stepY
+        }
+        return total > 0 && dark.toDouble() / total >= 0.995
     }
 
     private fun insert(c: Contract.Candidate) {
@@ -1048,7 +1074,10 @@ class FloatBallService : Service() {
         run {
             reader.copyToClipboard(c.text)
             log.i("insert", "a11y write failed -> privileged KEYCODE_PASTE(279)")
+            // 先收起候选面板，把输入焦点还给目标 App，再注入粘贴键；否则 KEYCODE_PASTE 会发给面板自己。
+            removePanel()
             scope.launch {
+                kotlinx.coroutines.delay(250L)
                 val r = runCatching {
                     com.congge.musewrite.priv.BridgeManager.get(this@FloatBallService).inputKeyEvent(279)
                 }.getOrNull()
@@ -1056,7 +1085,6 @@ class FloatBallService : Service() {
                 log.i("insert", "priv_paste keyevent=279 exit=" + (r?.exitCode ?: -1) + " stderr=" + (r?.stderr ?: "").take(80) + " ok=" + ok)
                 if (ok) {
                     Toast.makeText(this@FloatBallService, "已通过特权通道粘贴", Toast.LENGTH_SHORT).show()
-                    removePanel()
                 } else {
                     Toast.makeText(this@FloatBallService, "特权通道粘贴未成功，候选已复制到剪贴板", Toast.LENGTH_LONG).show()
                 }
