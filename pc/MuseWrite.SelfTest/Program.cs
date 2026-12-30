@@ -181,6 +181,10 @@ public static class Program
             Check("C9 空白丢弃", Clean("    ") is null);
             var overlap = Candidates.StripContextOverlap("屋里的灯还亮着。他抬手关掉。", "他推开门，屋里的灯还亮着。");
             Check("C8 裁掉与上文重叠的开头", overlap == "他抬手关掉。", overlap);
+            var shortOverlap = Candidates.StripContextOverlap("嘿嘿。他咧嘴笑了。", "嘿嘿");
+            Check("C8 短上文重叠也裁掉并清理标点", shortOverlap == "他咧嘴笑了。", shortOverlap);
+            var arrayWrap = Candidates.CleanCandidate("[\"嘿，他把纸团揉得更紧了。\"]", Default());
+            Check("C5 剥掉 JSON 方括号与引号", arrayWrap == "嘿，他把纸团揉得更紧了。", arrayWrap ?? "null");
 
             // ---------- 5. 去重 ----------
             var dl = Candidates.DedupeList(new[] { "他推开门。", "他推开门。" });

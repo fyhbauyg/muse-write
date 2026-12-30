@@ -12,7 +12,7 @@ public static class AppInfo
     public const string RepoUrl = "https://github.com/fyhbauyg/muse-write";
     public const string AppName = "灵感续";
     public const string AppId = "MuseWrite";
-    public const string Version = "1.0.85";
+    public const string Version = "1.0.86";
     public const int ContractVersion = 1;
     public const int CandidateCount = 3;
     public const string UserAgent = "MuseWrite/1.0 (pc)";

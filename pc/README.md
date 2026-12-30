@@ -28,8 +28,8 @@ pwsh -ExecutionPolicy Bypass -File pc\build.ps1
 
 产物：
 - `pc\dist\MuseWriteApp\MuseWriteApp.exe`：自包含文件夹版（直接运行）
-- `pc\dist\MuseWrite-v1.0.85-pc.exe`：统一入口（双击可选「直接使用 / 安装」，带 `--portable` 直接运行）
-- `pc\dist\MuseWrite-v1.0.85.msi`：MSI 安装包（内嵌单文件自包含 exe 作为 `MuseWrite.exe`；`build.ps1 -SkipMsi` 可跳过）
+- `pc\dist\MuseWrite-v1.0.86-pc.exe`：统一入口（双击可选「直接使用 / 安装」，带 `--portable` 直接运行）
+- `pc\dist\MuseWrite-v1.0.86.msi`：MSI 安装包（内嵌单文件自包含 exe 作为 `MuseWrite.exe`；`build.ps1 -SkipMsi` 可跳过）
 
 ## 3. 热键与操作
 

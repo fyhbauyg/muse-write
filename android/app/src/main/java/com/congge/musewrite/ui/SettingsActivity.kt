@@ -317,20 +317,6 @@ class SettingsActivity : Activity() {
             12f, UiKit.SUB))
         root.addView(UiKit.label(this, "编辑器（如 MT 文本编辑器）不把正文暴露给无障碍时，指定这个 txt/docx，续写就取它末尾当上文。", 12f, UiKit.SUB))
 
-        val ctxViewRow = LinearLayout(this)
-        ctxViewRow.orientation = LinearLayout.HORIZONTAL
-        ctxViewRow.setPadding(0, UiKit.dp(this, 10f), 0, 0)
-        ctxViewRow.addView(UiKit.button(this, "查看获取到的上下文 / 查错结果", false) {
-            startActivity(Intent(this, ContextReviewActivity::class.java))
-        })
-        root.addView(ctxViewRow)
-        root.addView(UiKit.label(
-            this,
-            "打开后显示最近一次取到的上文，以及查错结果：红色=错字/用字，紫色=逻辑/矛盾；也可在界面里点「重新查错」。",
-            12f,
-            UiKit.SUB,
-        ))
-
         // 操作按钮放在整个设置页最底部，改完图片识别等下面字段后顺手就能保存
         val save = LinearLayout(this)
         save.orientation = LinearLayout.HORIZONTAL

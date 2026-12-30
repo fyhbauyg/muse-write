@@ -139,6 +139,17 @@ class MainActivity : Activity() {
         })
         root.addView(actions)
 
+        val contextRow = LinearLayout(this)
+        contextRow.orientation = LinearLayout.VERTICAL
+        contextRow.setPadding(0, UiKit.dp(this, 8f), 0, 0)
+        contextRow.addView(
+            UiKit.button(this, "查看获取到的上下文", false) {
+                startActivity(Intent(this, ContextReviewActivity::class.java))
+            },
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT),
+        )
+        root.addView(contextRow)
+
         root.addView(sectionTitle("说明"))
         val help = UiKit.label(
             this,

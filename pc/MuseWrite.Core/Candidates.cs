@@ -47,7 +47,7 @@ public static class Candidates
 
     private static readonly (string left, string right)[] QuotePairs =
     {
-        ("\"", "\""), ("“", "”"), ("‘", "’"), ("《", "》"), ("【", "】"), ("「", "」"), ("'", "'"),
+        ("\"", "\""), ("“", "”"), ("‘", "’"), ("《", "》"), ("【", "】"), ("「", "」"), ("'", "'"), ("[", "]"),
     };
 
     private static readonly string SentEnd = "。！？…";
@@ -301,14 +301,14 @@ public static class Candidates
         var t = (text ?? "").ToCharArray();
         if (tail.Length == 0 || t.Length == 0) return text ?? "";
         var maxN = Math.Min(t.Length, tail.Length);
-        for (int n = maxN; n > 7; n--)
+        for (int n = maxN; n > 1; n--)
         {
             bool same = true;
             for (int i = 0; i < n; i++)
             {
                 if (t[i] != tail[tail.Length - n + i]) { same = false; break; }
             }
-            if (same) return new string(t, n, t.Length - n);
+            if (same) return new string(t, n, t.Length - n).TrimStart('。', '！', '？', '…', '，', ',', '、', '；', ';', '：', ':', ' ');
         }
         return text ?? "";
     }

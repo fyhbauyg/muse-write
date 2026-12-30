@@ -188,7 +188,7 @@ object Contract {
     private val TAIL_NOTE = Regex("[（(]\\s*(?:完|待续|未完待续|\\.\\.\\.|…)\\s*[）)]\\s*$")
     private val DUP_PUNCT = Regex("([。！？…，,])\\1+")
     private val PURE_PUNCT = Regex("^[。！？…，、；：\"'“”‘’（）【】《》「」\\-\\s]*$")
-    private val QUOTE_PAIRS = listOf('"' to '"', '“' to '”', '‘' to '’', '《' to '》', '【' to '】', '「' to '」', '\'' to '\'')
+    private val QUOTE_PAIRS = listOf('"' to '"', '“' to '”', '‘' to '’', '《' to '》', '【' to '】', '「' to '」', '\'' to '\'', '[' to ']')
 
     fun sentences(s: String): List<String> {
         val out = mutableListOf<String>()
@@ -244,8 +244,10 @@ object Contract {
     fun stripContextOverlap(text: String, contextTail: String): String {
         if (contextTail.isEmpty() || text.isEmpty()) return text
         val maxN = minOf(text.length, contextTail.length)
-        for (n in maxN downTo 8) {
-            if (text.substring(0, n) == contextTail.substring(contextTail.length - n)) return text.substring(n)
+        for (n in maxN downTo 2) {
+            if (text.substring(0, n) == contextTail.substring(contextTail.length - n)) {
+                return text.substring(n).trimStart('。', '！', '？', '…', '，', ',', '、', '；', ';', '：', ':', ' ')
+            }
         }
         return text
     }
