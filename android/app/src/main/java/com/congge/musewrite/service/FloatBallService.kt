@@ -39,6 +39,7 @@ import com.congge.musewrite.core.MwLog
 import com.congge.musewrite.ui.MainActivity
 import com.congge.musewrite.ui.SettingsActivity
 import com.congge.musewrite.ui.UiKit
+import com.congge.musewrite.ui.ContextReviewActivity
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -849,6 +850,16 @@ class FloatBallService : Service() {
         actions.addView(UiKit.button(this, "生成", true) {
             val p = input.text?.toString()?.trim()?.take(120) ?: ""
             startGenerate(p)
+        })
+        actions.addView(UiKit.spacer(this, 8f))
+        actions.addView(UiKit.button(this, "查错", false) {
+            removePanel()
+            runCatching {
+                startActivity(Intent(this@FloatBallService, ContextReviewActivity::class.java).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    putExtra(ContextReviewActivity.EXTRA_AUTO_CHECK, true)
+                })
+            }.onFailure { toast("打不开查错界面：" + (it.message ?: "")) }
         })
         actions.addView(UiKit.spacer(this, 8f))
         actions.addView(UiKit.button(this, "取消", false) { removePanel() })

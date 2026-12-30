@@ -139,26 +139,6 @@ class MainActivity : Activity() {
         })
         root.addView(actions)
 
-        root.addView(sectionTitle("查错与上下文"))
-        val proofRow = LinearLayout(this)
-        proofRow.orientation = LinearLayout.HORIZONTAL
-        proofRow.addView(UiKit.button(this, "查错（错字 / 逻辑）", true) {
-            startActivity(Intent(this, ContextReviewActivity::class.java).putExtra(ContextReviewActivity.EXTRA_AUTO_CHECK, true))
-        })
-        proofRow.addView(UiKit.spacer(this, 8f))
-        proofRow.addView(UiKit.button(this, "查看上下文 / 查错结果", false) {
-            startActivity(Intent(this, ContextReviewActivity::class.java))
-        })
-        root.addView(proofRow)
-        val proofHint = UiKit.label(
-            this,
-            "查错会用当前模型检查最近一次取到的上文：错字/用字问题标红，逻辑/前后矛盾标紫；查完会自动打开「上下文与查错」界面。",
-            12f,
-            UiKit.SUB,
-        )
-        proofHint.setLineSpacing(UiKit.dp(this, 2f).toFloat(), 1f)
-        root.addView(proofHint)
-
         root.addView(sectionTitle("说明"))
         val help = UiKit.label(
             this,
