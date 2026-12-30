@@ -19,7 +19,7 @@ namespace MuseWriteLauncher
 {
     static class Program
     {
-        const string VER = "1.0.82";
+const string VER = "1.0.83";
         const string PAYLOAD = "payload.zip";
         static readonly Color ACCENT = Color.FromArgb(0x2F, 0x6F, 0x5B);
         static readonly Color MUTED = Color.FromArgb(0x6B, 0x72, 0x80);
@@ -117,8 +117,8 @@ namespace MuseWriteLauncher
                     return 0;
                 }
                 string runtime = Path.Combine(LocalDir, "runtime", VER);
-                string exe = Path.Combine(runtime, "MuseWrite.exe");
-                if (!File.Exists(exe) || !Directory.Exists(Path.Combine(runtime, "_internal")))
+                string exe = Path.Combine(runtime, "MuseWriteApp.exe");
+                if (!File.Exists(exe) || !File.Exists(Path.Combine(runtime, "MuseWriteApp.dll")))
                 {
                     string tmp = runtime + ".tmp-" + Process.GetCurrentProcess().Id;
                     if (Directory.Exists(tmp)) Directory.Delete(tmp, true);
@@ -180,7 +180,8 @@ namespace MuseWriteLauncher
             r(82, "写入程序文件…");
             string exe = Path.Combine(dir, "MuseWrite.exe");
             string appExe = Path.Combine(dir, "MuseWriteApp.exe");
-            if (File.Exists(exe))
+            // 新 C#/WPF 运行时直接以 MuseWriteApp.exe 发布；旧 Python 版 payload 只有 MuseWrite.exe，需要改名。
+            if (!File.Exists(appExe) && File.Exists(exe))
             {
                 try { File.Copy(exe, appExe, true); File.Delete(exe); }   // 本体改名（覆盖旧版本体，支持升级安装）
                 catch (Exception ux) { throw new Exception("无法替换正在运行的旧版本，请先从托盘退出灵感续再重试：" + ux.Message); }

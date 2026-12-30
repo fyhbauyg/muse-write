@@ -1,6 +1,6 @@
 # 架构说明（Architecture）
 
-> 对应版本：v1.0.81。本文说明「灵感续 MuseWrite」的分层、模块边界、主链路、跨端契约和当前架构债。
+> 对应版本：v1.0.83。本文说明「灵感续 MuseWrite」的分层、模块边界、主链路、跨端契约和当前架构债。
 
 ## 1. 一句话概括
 
@@ -17,7 +17,7 @@ MuseWrite 不是“把模型接上就能跑”的单脚本，而是一个 **契�
 flowchart LR
     subgraph PC["Windows PC"]
         PH["热键 / 托盘图标 / 悬浮球"]
-        PUI["Tkinter 设置页 + 三候选悬浮窗"]
+        PUI["WPF 设置页 + 三候选悬浮窗"]
         PCFG["config.json<br/>69 字段"]
         PBIZ["提示词组装 / 请求 / 清洗 / 降级"]
         PIN["剪贴板 / WM_GETTEXT / 模拟 Ctrl+V"]
@@ -57,7 +57,7 @@ flowchart LR
 |---|---|---|
 | `spec/` | 契约与唯一真源 | `config.schema.json`（69 字段）、`errors.json`、`prompt/`（续写模板与文风档）、`vendors.json`（57 个厂商预设）、`prompt/dimensions.v2.json` |
 | `shared/` | 双端共享参考实现与同步脚本 | `sanitize.mjs` / `sanitize.kt` 同一清洗规则的两种参考实现；`scripts/sync_prompt.mjs` 把真源同步到两端 |
-| `pc/` | Windows 客户端 | `muse_write.py`（Tkinter UI、业务、打包入口）、`resources/`（schema/errors/vendors）、`build.ps1` |
+| `pc/` | Windows 客户端 | `MuseWrite.Core`（配置/提示词/候选/HTTP/日志）、`MuseWrite.App`（.NET 8 + WPF）、`MuseWrite.SelfTest`（126 项自检）、`resources/`、`build.ps1` |
 | `android/` | Android 客户端 | Kotlin 原生工程；`core/`、`service/`、`ui/`、`priv/`、`contract/` |
 | `installer/` | Windows 打包壳 | `unified.cs`：单 exe「免安装 / 安装」二选一启动器；`Product.wxs`：WiX4 MSI 定义 |
 | `tools/` | 质量门禁 | `verify_contract.mjs`、`preflight.mjs`、`secret_scan.mjs`、`render_profiles.mjs`、`style_fingerprint.py` |
@@ -66,17 +66,17 @@ flowchart LR
 
 ## 4. 分层视图
 
-### 4.1 PC（Python + Tkinter）
+### 4.1 PC（C# / .NET 8 / WPF）
 
 | 层 | 组件 / 位置 | 职责 |
 |---|---|---|
-| 表现层 | `Overlay`、`SettingsDialog`、`TrayIcon`、`FloatBall`、`HotkeyManager` | 三候选面板、设置页、托盘菜单、悬浮球与热键注册 |
-| 应用层 | `MuseWriteApp` | 生命周期、触发分发、生成/回填协调、配置应用 |
-| 领域/生成层 | `Pack`、`build_body`、`chat_completion`、`generate_with_fallback`、清洗与风格函数 | 提示词组装、请求构建、响应解析、3 条收敛与降级 |
-| 基础设施层 | `Logger`、配置校验/迁移、密钥池、资源加载 | 日志脱敏、schema 校验、`vendor_preset` / 多 Key 存储、资源路径解析 |
-| 系统集成 | 剪贴板、Win32 `WM_GETTEXT`、`SendInput`、托盘/热键 | 上下文读取与回填 |
+| 表现层 | `MuseWrite.App`：`OverlayWindow`、`SettingsWindow`、`TrayController`、`FloatBallWindow`、`HotkeyManager` | 三候选面板、6 标签设置页、托盘菜单、悬浮球与热键注册 |
+| 应用层 | `MuseWrite.App`：`AppController` | 生命周期、触发分发、生成/回填协调、配置应用、更新检查 |
+| 领域/生成层 | `MuseWrite.Core`：`Prompt`、`Candidates`、`ApiClient.GenerateWithFallback` | 提示词组装、请求构建、响应解析、3 条收敛与四级降级 |
+| 基础设施层 | `MuseWrite.Core`：`Config`、`MwLogger`、`KeyEntry`、`ErrorCatalog`、`AppInfo` | 日志脱敏、schema 校验、`vendor_preset` / 多 Key 存储、资源路径解析 |
+| 系统集成 | `MuseWrite.Core`：`Win32`、`Hotkeys`、`DesktopMath` | 剪贴板、`WM_GETTEXT`/`SendInput` 读取与回填、悬浮窗样式、热键解析 |
 
-`pc/muse_write.py` 是单文件应用（约 220 KB），同类方法按块组织，但不是拆分好的多个包；这是有意的交付简化（PyInstaller 单目录打包、低依赖），也是当前主要架构债。
+PC 端拆成三个 .NET 8 项目：`MuseWrite.Core`（纯业务类库）、`MuseWrite.App`（WinExe，WPF 桌面与 WinForms 托盘图标）、`MuseWrite.SelfTest`（控制台自检，126 项离线检查，不联网、不依赖窗口）。配置文件仍为 `%LOCALAPPDATA%\MuseWrite\config.json`（69 字段、UTF-8 无 BOM），与 Android 同名同义。打包由 `pc/build.ps1` 执行 `dotnet publish`（win-x64 自包含文件夹）→ payload.zip → C# 统一启动器 `unified.cs`。
 
 ### 4.2 Android（Kotlin 原生视图）
 
@@ -182,7 +182,7 @@ erDiagram
 - **日志**：Android 按版本隔离（版本变化归档旧日志），日志查看/导出在「关于」，导出走 SAF 自选位置；PC 有独立日志页。
 - **更新**：`UpdateChecker` / `Updater` 读取 GitHub Release；发现新版本提示，支持立即下载安装或打开下载页。
 - **构建/发布**：
-  - PC：PyInstaller `--onedir` → 内嵌 payload.zip + C# 启动器 `unified.cs` → 单文件统一 exe；WiX4 生成 MSI。
+  - PC：`dotnet publish`（win-x64 自包含文件夹，MuseWriteApp.exe）→ 内嵌 payload.zip + C# 启动器 `unified.cs` → 单文件统一 exe；WiX4 生成 MSI（可选）。
   - Android：Gradle `assembleRelease`，发布签名（keystore 不进仓库）。
   - 两者通过 GitHub Release 分发，Asset 附 SHA-256；`tools/verify_contract.mjs` 校验 schema/errors/vendors 在两端一致。
 
@@ -198,10 +198,10 @@ erDiagram
 
 ### 需要坦诚承认的债
 
-1. **PC 是单文件大脚本**：`muse_write.py` 同时承载 UI、业务、打包入口，缺少清晰的包边界和依赖注入；220 KB 级别继续增长会难维护。建议拆分 `ui/`、`core/`、`platform/`。
+1. **PC 已拆分为 Core/App/SelfTest，但 UI 层仍偏集中**：`SettingsWindow.cs` 仍承载 6 页字段与多 Key/API 联动逻辑；UI 自动化测试覆盖不足，目前靠 `--smoke` 离屏冒烟与手工核对。
 2. **Android 有两个“大块头”**：`FloatBallService.kt`（约 47 KB）和 `SettingsActivity.kt`（约 57 KB）职责偏多，后续可拆出 ViewModel/控制器。
 3. **契约的“唯一真源”仍靠构建脚本同步**：不是自动代码生成；历史上出现过 `android/assets/errors.json` 与 spec 副本不一致的情况，应把同步纳入强制 CI。
-4. **测试形态偏自检**：PC 有 120 项 selftest 与隐藏 Tk GUI 冒烟，但 Android 自动测试较少，很多验收依赖真机实测。
+4. **测试形态偏自检**：PC 有 126 项 C# selftest 与 `--smoke` 离屏 GUI 冒烟，但 Android 自动测试较少，很多验收依赖真机实测。
 5. **多 Key 尚未自动轮换**：目前是存储 + 备注 + 手动选当前，401/403/429 自动切换尚未实现；日志全池脱敏也只覆盖当前 `api_key`。
 6. **厂商预设不等于原生协议全支持**：大部分厂商走 OpenAI 兼容层；Azure/Bedrock/Vertex/Copilot/OAuth 类仅收录条目与说明，需要网关或令牌。
 7. **配置明文**：本地存储与导出 JSON 都是明文，没有系统钥匙串/KeyStore 加密；对个人工具可接受，但应在文档中持续提示。
@@ -232,7 +232,7 @@ MuseWrite 是 **local-first（本地优先）/ serverless（无自建服务端�
 | 配置 schema 校验、旧配置迁移 | `sanitize_config` / `validate_config` | `MwConfig.kt` / `ConfigValidator` |
 | 密钥池（多厂商、备注、当前生效） | `normalize_key_vault` / 设置对话框 | `KeyVault.kt` / `VendorPresets.kt` |
 | API 主机 + 路径归一化、地址校验 | `api_compose` / `api_split` / `validate_endpoint` | `ApiUrl.kt` / `EndpointProbe.kt` |
-| 提示词与文风拼装 | `Pack` / `build_body` | `PromptPack.kt` / `StylePicker.kt` / `Thinking.kt` |
+| 提示词与文风拼装 | `Prompt.Pack` / `Prompt.RenderMessages` / `ApiClient.BuildBody` | `PromptPack.kt` / `StylePicker.kt` / `Thinking.kt` |
 | HTTP 调用、鉴权头、思考参数协议 | `chat_completion` / `build_headers` | `HttpLlmClient.kt` |
 | 候选解析、清洗、去重、长度与重复校验 | 清洗函数与生成管线 | `Contract.kt` / `Generator.kt` / `sanitize.kt` 参考实现 |
 | 3 条不足时的重试、并发补足、本地兜底 | `generate_with_fallback` | `Generator.kt` 降级链 |
@@ -240,7 +240,7 @@ MuseWrite 是 **local-first（本地优先）/ serverless（无自建服务端�
 | 系统集成与回填 | 剪贴板、Win32 `WM_GETTEXT`、`SendInput` | 无障碍 `ReaderService`、`FloatBallService`、Shizuku/Su |
 | 更新与发布 | 更新检查 | `UpdateChecker.kt` / `Updater.kt` / `ApkProvider.kt` |
 
-Android 端 30 多个 Kotlin 文件中，真正的 UI 只有 `ui/` 下几个文件；主体代码在 `core/`、`service/`、`priv/`。PC 的 `muse_write.py` 也不是页面模板，而是单文件 Python 应用，包含网络、解析、降级、配置迁移、系统集成等约 220 KB 的业务与基础设施代码。
+Android 端 30 多个 Kotlin 文件中，真正的 UI 只有 `ui/` 下几个文件；主体代码在 `core/`、`service/`、`priv/`。PC 端是三个 C# 项目：`MuseWrite.Core` 承载网络、解析、降级、配置迁移、日志等业务与基础设施，`MuseWrite.App` 承载 WPF 窗口、托盘、热键与 Win32 系统集成，`MuseWrite.SelfTest` 承载离线自检。
 
 一句话：**没有远端后端，不等于没有后端逻辑；它是把应用服务、领域逻辑和数据适配都放在本机客户端里的 full-stack local app。**
 

@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <AssemblyName>MuseWrite.Core</AssemblyName>
+    <RootNamespace>MuseWrite.Core</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="..\resources\config.schema.json" LogicalName="config.schema.json" />
+    <EmbeddedResource Include="..\resources\errors.json" LogicalName="errors.json" />
+    <EmbeddedResource Include="..\resources\vendors.json" LogicalName="vendors.json" />
+    <EmbeddedResource Include="..\resources\prompt\continue_v1.txt" LogicalName="prompt/continue_v1.txt" />
+  </ItemGroup>
+</Project>

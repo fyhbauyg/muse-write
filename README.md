@@ -45,6 +45,13 @@
 - **Android**：悬浮球点按直接续写；长按可选风格；候选面板点卡片通过无障碍写回，失败自动回退剪贴板方案；结果标题旁显示取材来源（输入框 / 剪贴板 / 指定文件）。
 - **Windows**：可配置全局热键触发三候选面板；左键点候选回填到原光标处，右键只复制；「换一批」重新生成。支持从输入框、剪贴板或指定文件作为上下文来源。
 
+### 查错与上下文（双端）
+
+- 最近一次成功取到的上文自动保存：Android 用 `musewrite_last_context` SharedPreferences；Windows 用 `%LOCALAPPDATA%\MuseWrite\last_context.json`。
+- **查错（错字 / 逻辑）**：用当前配置模型检查上文，只找 `typo`（错字、用字、标点、重复字）与 `logic`（前后矛盾、事实/时间/人物/地点/因果错误），不改写正文；模型返回无法解析时明确报错，不当成「没有问题」。
+- **合并界面「上下文与查错」**：显示最近一次上文、来源、字数、时间；原文中 **红色=错字 / 用字**、**紫色=逻辑 / 前后矛盾**，下方列出原文片段、建议与原因；带「重新查错」。
+- 入口：Android 首页「查错与上下文」与设置页「续写取材」下方；Windows 设置 → 采样 底部与托盘右键菜单。使用查错后会自动打开该界面。
+
 ### 厂商预设与 API 设置（双端）
 
 - **57 个厂商预设**：从 Chatbox 与 DSH 的开源厂商定义整理而来（`spec/vendors.json`），覆盖 OpenAI、Claude、Gemini、DeepSeek、Qwen、MiniMax、Kimi / Moonshot、SiliconFlow、OpenRouter、Ollama、LM Studio、Groq、xAI、Mistral、Perplexity、火山引擎、智谱、混元、小米 MiMo、OpenRouter、Together、Fireworks、NVIDIA NIM 等。
@@ -89,6 +96,7 @@
 **Windows**
 - 6 个设置页：连接 / 采样 / 降级 / 回填 / 快捷键与触发 / 日志。
 - 「连接」页内：厂商预设、API 主机、API 路径、预览、模型名、多 Key 列表面板；「测试连接 / 拉模型」也在「连接」页卡片底部。
+- 「采样」页底部：「查错（错字 / 逻辑）」与「查看上下文 / 查错结果」按钮；托盘右键菜单也提供两个入口。
 - 全局底栏只保留：打开配置目录 / 取消 / 保存。
 - 不展示安卓专用控件（悬浮球 / 通知相关），也不展示只读契约字段（配置版本、候选条数、最少句数、密钥打码）；字段仍保留在配置中以兼容双端互拷。
 - 「补足并发数」在关闭「并发单条补足」时置灰。
@@ -162,9 +170,10 @@
 ## 从源码构建 / 自测
 
 ```powershell
-# Windows
-python pc\muse_write.py --selftest      # 内置自检（当前 120 项：119 通过 / 1 视环境跳过）
-python pc\muse_write.py --smoke         # GUI 冒烟
+# Windows（.NET SDK 8）
+dotnet run --project pc\MuseWrite.SelfTest -c Release -- --verbose   # 126 项离线自检
+pwsh -ExecutionPolicy Bypass -File pc\build.ps1                     # 自检 + 自包含发布 + 统一启动器
+pc\dist\MuseWriteApp\MuseWriteApp.exe --smoke --smoke-report smoke.json   # GUI 冒烟
 
 # Android（JDK 17 + Gradle 8.14.3）
 cd android
@@ -175,7 +184,7 @@ cmd /c "gradle.bat assembleRelease --console=plain"
 
 ```
 spec/        配置 schema、错误码、提示词真源、vendors.json
-pc/          Windows 端（muse_write.py + resources + 打包脚本）
+pc/          Windows 端（C# .NET 8 / WPF 三项目 + resources + 打包脚本）
 android/     Android 端（Kotlin；core/ ui/ 等，assets 内置 vendors.json 与 schema）
 installer/   统一 exe 启动器（unified.cs）与 WiX MSI 定义
 shared/      双端共享脚本与参考实现

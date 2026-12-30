@@ -969,6 +969,8 @@ class FloatBallService : Service() {
             }
             lastSourceLabel = label
             log.i("ui", "上文已取到 len=" + context.length + " 来源=" + label)
+            // 最近一次取到的上文留给「上下文与查错」界面查看
+            runCatching { com.congge.musewrite.core.LastContext.save(this@FloatBallService, context, label) }
             val style = currentStyle
             val extra = cfg.str("system_extra")
             log.i("ui", "style=" + currentStyle + " extraLen=" + extra.length + " 准备发请求")

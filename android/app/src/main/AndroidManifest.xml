@@ -49,6 +49,11 @@
             android:exported="false"
             android:label="@string/settings_title" />
 
+        <activity
+            android:name=".ui.ContextReviewActivity"
+            android:exported="false"
+            android:label="上下文与查错" />
+
         <!-- 无障碍兜底自愈（周期任务） -->
         <service
             android:name=".core.A11yHealJob"
