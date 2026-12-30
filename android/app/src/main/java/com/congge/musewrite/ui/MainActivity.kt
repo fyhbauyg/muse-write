@@ -272,13 +272,25 @@ class MainActivity : Activity() {
         scope.launch {
             toast("正在检查…")
             val log = com.congge.musewrite.core.MwLog(this@MainActivity, cfg)
-            val info = withContext(Dispatchers.IO) {
-                runCatching { com.congge.musewrite.core.UpdateChecker.check(this@MainActivity, log) }.getOrNull()
+            val result = withContext(Dispatchers.IO) {
+                runCatching { com.congge.musewrite.core.UpdateChecker.checkResult(this@MainActivity, log) }
+                    .getOrElse { e -> com.congge.musewrite.core.UpdateChecker.CheckResult.Failed(
+                        com.congge.musewrite.core.UpdateChecker.currentVersion(this@MainActivity),
+                        e.message ?: e.javaClass.simpleName,
+                    ) }
             }
-            if (info == null) {
-                toast("已是最新版本（" + com.congge.musewrite.core.UpdateChecker.currentVersion(this@MainActivity) + "）")
-                return@launch
+            when (result) {
+                is com.congge.musewrite.core.UpdateChecker.CheckResult.Failed -> {
+                    toast("检查更新失败：" + result.reason)
+                    return@launch
+                }
+                is com.congge.musewrite.core.UpdateChecker.CheckResult.Latest -> {
+                    toast("已是最新版本（" + result.current + "）")
+                    return@launch
+                }
+                is com.congge.musewrite.core.UpdateChecker.CheckResult.Update -> Unit
             }
+            val info = (result as com.congge.musewrite.core.UpdateChecker.CheckResult.Update).info
             android.app.AlertDialog.Builder(this@MainActivity)
                 .setTitle("有新版本 v" + info.version)
                 .setMessage(info.notes)
@@ -422,9 +434,11 @@ class MainActivity : Activity() {
         if (!com.congge.musewrite.core.UpdateChecker.shouldCheckNow(this, false)) return
         scope.launch {
             val log = com.congge.musewrite.core.MwLog(this@MainActivity, cfg)
-            val info = withContext(Dispatchers.IO) {
-                runCatching { com.congge.musewrite.core.UpdateChecker.check(this@MainActivity, log) }.getOrNull()
+            val result = withContext(Dispatchers.IO) {
+                runCatching { com.congge.musewrite.core.UpdateChecker.checkResult(this@MainActivity, log) }.getOrNull()
             } ?: return@launch
+            if (result !is com.congge.musewrite.core.UpdateChecker.CheckResult.Update) return@launch
+            val info = result.info
             val cur = com.congge.musewrite.core.UpdateChecker.currentVersion(this@MainActivity)
             android.app.AlertDialog.Builder(this@MainActivity)
                 .setTitle("有新版本 v" + info.version)

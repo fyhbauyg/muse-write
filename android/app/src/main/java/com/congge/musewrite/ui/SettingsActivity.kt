@@ -925,13 +925,25 @@ class SettingsActivity : Activity() {
         val next = cfg.copyOf()
         scope.launch {
             toast("正在检查…")
-            val info = withContext(Dispatchers.IO) {
-                runCatching { com.congge.musewrite.core.UpdateChecker.check(this@SettingsActivity, MwLog(this@SettingsActivity, next)) }.getOrNull()
+            val result = withContext(Dispatchers.IO) {
+                runCatching { com.congge.musewrite.core.UpdateChecker.checkResult(this@SettingsActivity, MwLog(this@SettingsActivity, next)) }
+                    .getOrElse { e -> com.congge.musewrite.core.UpdateChecker.CheckResult.Failed(
+                        com.congge.musewrite.core.UpdateChecker.currentVersion(this@SettingsActivity),
+                        e.message ?: e.javaClass.simpleName,
+                    ) }
             }
-            if (info == null) {
-                toast("已是最新版本（" + com.congge.musewrite.core.UpdateChecker.currentVersion(this@SettingsActivity) + "）")
-                return@launch
+            when (result) {
+                is com.congge.musewrite.core.UpdateChecker.CheckResult.Failed -> {
+                    toast("检查更新失败：" + result.reason)
+                    return@launch
+                }
+                is com.congge.musewrite.core.UpdateChecker.CheckResult.Latest -> {
+                    toast("已是最新版本（" + result.current + "）")
+                    return@launch
+                }
+                is com.congge.musewrite.core.UpdateChecker.CheckResult.Update -> Unit
             }
+            val info = (result as com.congge.musewrite.core.UpdateChecker.CheckResult.Update).info
             AlertDialog.Builder(this@SettingsActivity)
                 .setTitle("有新版本 v" + info.version)
                 .setMessage(info.notes)
