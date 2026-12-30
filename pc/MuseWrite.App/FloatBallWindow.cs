@@ -139,6 +139,8 @@ public sealed class FloatBallWindow : Window
         var menu = new ContextMenu { Placement = PlacementMode.MousePoint };
         var gen = new MenuItem { Header = "生成三条候选" };
         gen.Click += (_, _) => _app.Generate();
+        var proof = new MenuItem { Header = "查错（错字 / 逻辑）" };
+        proof.Click += (_, _) => _app.OpenContextReview(true);
         var settings = new MenuItem { Header = "打开设置" };
         settings.Click += (_, _) => _app.OpenSettings();
         var hide = new MenuItem { Header = "隐藏悬浮球（设置里可再打开）" };
@@ -146,6 +148,7 @@ public sealed class FloatBallWindow : Window
         var quit = new MenuItem { Header = "退出" };
         quit.Click += (_, _) => _app.Quit();
         menu.Items.Add(gen);
+        menu.Items.Add(proof);
         menu.Items.Add(settings);
         menu.Items.Add(new Separator());
         menu.Items.Add(hide);

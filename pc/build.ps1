@@ -3,7 +3,7 @@
 #   powershell -ExecutionPolicy Bypass -File pc\build.ps1 [-Clean] [-SkipSelfTest] [-SkipUnified]
 # Output:
 #   pc\dist\MuseWriteApp\MuseWriteApp.exe   self-contained folder build
-#   pc\dist\MuseWrite-v1.0.83-pc.exe        unified launcher (portable + installer)
+#   pc\dist\MuseWrite-v1.0.85-pc.exe        unified launcher (portable + installer)
 # ============================================================================
 param(
     [switch]$Clean,
@@ -16,7 +16,7 @@ param(
 $ErrorActionPreference = "Stop"
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 $root = Split-Path -Parent $here
-$version = "1.0.83"
+$version = "1.0.85"
 Set-Location $here
 
 function Write-Step([string]$msg) { Write-Host "==> $msg" -ForegroundColor Cyan }

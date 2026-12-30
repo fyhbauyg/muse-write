@@ -10,9 +10,9 @@
     <AssemblyName>MuseWriteApp</AssemblyName>
     <RootNamespace>MuseWrite.App</RootNamespace>
     <ApplicationIcon>..\assets\musewrite.ico</ApplicationIcon>
-    <Version>1.0.83</Version>
-    <AssemblyVersion>1.0.83.0</AssemblyVersion>
-    <FileVersion>1.0.83.0</FileVersion>
+    <Version>1.0.85</Version>
+    <AssemblyVersion>1.0.85.0</AssemblyVersion>
+    <FileVersion>1.0.85.0</FileVersion>
     <Product>灵感续 MuseWrite</Product>
   </PropertyGroup>
   <ItemGroup>

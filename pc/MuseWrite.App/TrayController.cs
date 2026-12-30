@@ -53,8 +53,6 @@ public sealed class TrayController : IDisposable
             (_, _) => Dispatch(() => _app.Generate()));
         menu.Items.Add("查错（错字 / 逻辑）", null,
             (_, _) => Dispatch(() => _app.OpenContextReview(true)));
-        menu.Items.Add("查看上下文 / 查错结果", null,
-            (_, _) => Dispatch(() => _app.OpenContextReview(false)));
         menu.Items.Add("设置（" + (hotkeysOn ? st : "打开设置里开启快捷键") + "）", null,
             (_, _) => Dispatch(() => _app.OpenSettings()));
         menu.Items.Add(new WinForms.ToolStripSeparator());

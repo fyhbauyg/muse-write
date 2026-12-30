@@ -337,20 +337,13 @@ public sealed class SettingsWindow : Window
             card.Children.Add(holder);
 
             var proofHolder = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 10, 0, 2) };
-            var proofBtn = new Button
-            {
-                Content = "查错（错字 / 逻辑）", Padding = new Thickness(12, 5, 12, 5), Background = AccentBrush,
-                Foreground = System.Windows.Media.Brushes.White, BorderThickness = new Thickness(0), FontWeight = FontWeights.Bold,
-            };
-            proofBtn.Click += (_, _) => _app.OpenContextReview(true);
-            proofHolder.Children.Add(proofBtn);
-            var viewBtn = new Button { Content = "查看上下文 / 查错结果", Padding = new Thickness(12, 5, 12, 5), Margin = new Thickness(8, 0, 0, 0) };
+            var viewBtn = new Button { Content = "查看上下文 / 查错结果", Padding = new Thickness(12, 5, 12, 5) };
             viewBtn.Click += (_, _) => _app.OpenContextReview(false);
             proofHolder.Children.Add(viewBtn);
             card.Children.Add(proofHolder);
             card.Children.Add(new TextBlock
             {
-                Text = "查错会用当前模型检查最近一次取到的上文：红色=错字/用字/标点，紫色=逻辑/前后矛盾；查完自动打开「上下文与查错」窗口，也可在窗口里重新查错。",
+                Text = "查看最近一次取到的上文与查错结果：红色=错字/用字/标点，紫色=逻辑/前后矛盾；窗口内可重新查错。查错入口在悬浮球右键菜单（托盘菜单同样提供）。",
                 Foreground = MutedBrush, FontSize = 11, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 0, 0),
             });
         }

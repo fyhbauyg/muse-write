@@ -28,8 +28,8 @@ pwsh -ExecutionPolicy Bypass -File pc\build.ps1
 
 产物：
 - `pc\dist\MuseWriteApp\MuseWriteApp.exe`：自包含文件夹版（直接运行）
-- `pc\dist\MuseWrite-v1.0.83-pc.exe`：统一入口（双击可选「直接使用 / 安装」，带 `--portable` 直接运行）
-- `pc\dist\MuseWrite-v1.0.83.msi`：MSI 安装包（内嵌单文件自包含 exe 作为 `MuseWrite.exe`；`build.ps1 -SkipMsi` 可跳过）
+- `pc\dist\MuseWrite-v1.0.85-pc.exe`：统一入口（双击可选「直接使用 / 安装」，带 `--portable` 直接运行）
+- `pc\dist\MuseWrite-v1.0.85.msi`：MSI 安装包（内嵌单文件自包含 exe 作为 `MuseWrite.exe`；`build.ps1 -SkipMsi` 可跳过）
 
 ## 3. 热键与操作
 
@@ -50,7 +50,7 @@ pwsh -ExecutionPolicy Bypass -File pc\build.ps1
 - 兼容读取契约旧路径 `%APPDATA%\MuseWrite\config.json`，读到即迁移
 - 69 字段与 `spec/config.schema.json` 同名同义；`candidate_count` 恒为 3、`log_redact` 恒为 true（UI 不可关）
 - 图形化设置页 6 个标签页（连接 / 采样 / 降级 / 回填 / 快捷键与触发 / 日志），支持 57 项厂商预设、多 Key 池（掩码 / 备注 / 使用 / 编辑 / 删除）、请求头逐行输入、热键捕获
-- 采样页底部入口与托盘右键菜单：查错（错字 / 逻辑）、查看上下文 / 查错结果；最近一次上文保存在 `%LOCALAPPDATA%\MuseWrite\last_context.json`，查错结果用红/紫高亮合并显示在「上下文与查错」窗口
+- 查错入口：悬浮球右键菜单、托盘右键菜单的「查错（错字 / 逻辑）」；设置 → 采样 底部保留单个「查看上下文 / 查错结果」。最近一次上文保存在 `%LOCALAPPDATA%\MuseWrite\last_context.json`，查错结果用红/紫高亮合并显示在「上下文与查错」窗口
 - 日志：`%APPDATA%\MuseWrite\logs\musewrite-YYYYMMDD.log`，按天切、单文件 >10MB 切 `.1`、超 `log_keep_days` 清理；`api_key` / `Authorization` / `Bearer` 一律打码为 `***`
 
 ## 5. 内部结构
